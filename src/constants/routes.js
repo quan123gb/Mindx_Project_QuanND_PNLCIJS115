@@ -1,3 +1,23 @@
-export const ROUTES ={
-    LOGIN: "/login", // trang đăng nhập
-}
+export const ROUTES = {
+    HOME: "/",
+    LOGIN: "/dang-nhap",
+    REGISTER: "/dang-ky",
+    JOBS: "/viec-lam",
+    JOB_DETAIL: "/viec-lam/:id",
+    JOB_APPLY: "/nop-don/:id",
+    JOBS_BY_LOCATION: "/viec-lam-theo-khu-vuc",
+    JOBS_BY_INDUSTRY: "/viec-lam-theo-linh-vuc",
+    JOBS_BY_SKILL: "/viec-lam-theo-ky-nang",
+    COMPANIES: "/cong-ty",
+    COMPANY_DETAIL: "/cong-ty/:id",
+    COMPANIES_BY_LOCATION: "/cong-ty-theo-khu-vuc",
+    COMPANIES_BY_INDUSTRY: "/cong-ty-theo-linh-vuc",
+    CREATE_CV: "/tao-cv",
+    ONLINE_INTERVIEW: "/phong-van-truc-tuyen",
+    FIND_SUITABLE_JOB: "/cach-tim-viec-phu-hop",
+    RECRUITER_HOME: "/nha-tuyen-dung",
+    RECRUITER_POST_JOB: "/nha-tuyen-dung/dang-tin",
+    RECRUITER_INTERVIEW: "/nha-tuyen-dung/phong-van-truc-tuyen",
+    RECRUITER_LOGIN: "/nha-tuyen-dung/dang-nhap",
+    RECRUITER_REGISTER: "/nha-tuyen-dung/dang-ky"
+};
