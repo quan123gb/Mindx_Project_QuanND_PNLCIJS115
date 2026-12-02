@@ -42,6 +42,7 @@ export function RecruiterPostJobPage() {
     );
     const [applications, setApplications] = useState([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [deletingJobId, setDeletingJobId] = useState(null);
     const [successNotice, setSuccessNotice] = useState(false);
 
     // State lưu hồ sơ ứng viên đang mở xem CV trong Modal
@@ -150,6 +151,7 @@ export function RecruiterPostJobPage() {
             sendResultBtn: "Trả kết quả",
             inviteInterviewBtn: "Phỏng vấn 🎥",
             deleteBtn: "Xóa",
+            deletingBtn: "Đang xóa...",
             confirmDelete: "Bạn có chắc muốn xóa tin tuyển dụng này khỏi hệ thống?",
             confirmDeleteApp: "Bạn có chắc muốn xóa vĩnh viễn hồ sơ ứng viên này khỏi hệ thống?",
             cvModalTitle: "Hồ sơ / CV ứng viên",
@@ -198,6 +200,7 @@ export function RecruiterPostJobPage() {
             sendResultBtn: "Send Result",
             inviteInterviewBtn: "Interview 🎥",
             deleteBtn: "Delete",
+            deletingBtn: "Deleting...",
             confirmDelete: "Are you sure you want to delete this job posting?",
             confirmDeleteApp: "Are you sure you want to permanently delete this candidate application?",
             cvModalTitle: "Candidate CV / Resume",
@@ -242,16 +245,33 @@ export function RecruiterPostJobPage() {
         }
     };
 
-    const handleDeleteJob = async (id) => {
+    const handleDeleteJob = async (job) => {
+        const targetKey = String(job._id || job.id);
+        if (deletingJobId === targetKey) return;
         if (!window.confirm(t.confirmDelete)) return;
 
-        await deleteJobInApi(id);
-        await deleteApplicationsByJobId(id);
+        setDeletingJobId(targetKey);
+        try {
+            // Truyền cả object job để xóa chính xác _id trên MindX Mockup Server
+            await deleteJobInApi(job);
 
-        const currentRecruiter = getCurrentUser("recruiter") || recruiterUser;
-        setPostedJobs(getRecruiterJobsByUser(currentRecruiter));
-        const remainingApps = await getApplicationsForRecruiterFromApi(currentRecruiter);
-        setApplications(remainingApps);
+            // Xóa các đơn ứng tuyển liên quan theo cả _id, id và clientId
+            const idsToClean = new Set(
+                [job._id, job.id, job.clientId].filter(Boolean).map(String)
+            );
+            for (const jId of idsToClean) {
+                await deleteApplicationsByJobId(jId);
+            }
+
+            const currentRecruiter = getCurrentUser("recruiter") || recruiterUser;
+            setPostedJobs(getRecruiterJobsByUser(currentRecruiter));
+            const remainingApps = await getApplicationsForRecruiterFromApi(currentRecruiter);
+            setApplications(remainingApps);
+        } catch (err) {
+            alert(err.message || "Không thể xóa tin tuyển dụng lúc này, vui lòng thử lại!");
+        } finally {
+            setDeletingJobId(null);
+        }
     };
 
     // Xóa vĩnh viễn 1 hồ sơ ứng viên khỏi API MindX sau khi đã trả kết quả
@@ -534,7 +554,7 @@ export function RecruiterPostJobPage() {
 
                                             return (
                                                 <div
-                                                    key={app.id}
+                                                    key={app._id || app.id}
                                                     className="p-4 rounded-xl bg-orange-50/40 border border-orange-200/80 space-y-2.5"
                                                 >
                                                     <div className="flex items-start justify-between gap-2">
@@ -653,9 +673,12 @@ export function RecruiterPostJobPage() {
                                         {postedJobs.map((job) => {
                                             const logoSrc =
                                                 job.companyLogo || job.logo || companyLogo;
+                                            const jobKey = String(job._id || job.id);
+                                            const isDeletingThis = deletingJobId === jobKey;
+
                                             return (
                                                 <div
-                                                    key={job.id}
+                                                    key={jobKey}
                                                     className="p-4 rounded-xl bg-gray-50/90 border border-gray-200 space-y-2"
                                                 >
                                                     <div className="flex justify-between items-start gap-3">
@@ -687,10 +710,13 @@ export function RecruiterPostJobPage() {
 
                                                         <button
                                                             type="button"
-                                                            onClick={() => handleDeleteJob(job.id)}
-                                                            className="text-xs text-red-500 hover:underline cursor-pointer shrink-0"
+                                                            disabled={isDeletingThis}
+                                                            onClick={() => handleDeleteJob(job)}
+                                                            className="text-xs text-red-500 hover:underline disabled:opacity-50 cursor-pointer shrink-0"
                                                         >
-                                                            {t.deleteBtn}
+                                                            {isDeletingThis
+                                                                ? t.deletingBtn
+                                                                : t.deleteBtn}
                                                         </button>
                                                     </div>
 

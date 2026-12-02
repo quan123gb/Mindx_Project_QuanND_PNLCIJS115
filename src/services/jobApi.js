@@ -179,14 +179,21 @@ export function getRecruiterJobsByUser(recruiterUser) {
     return allRecruiterJobs.filter((job) => isJobOwnedByRecruiter(job, recruiterUser));
 }
 
-// Gộp tin mới đăng với danh sách từ API (loại bỏ trùng lặp ID)
+// Gộp tin mới đăng với danh sách từ API (loại bỏ trùng lặp ID / clientId)
 function mergeWithRecruiterJobs(apiJobs = []) {
     const localRecruiterJobs = getLocalRecruiterJobs();
     const existingKeys = new Set(
-        apiJobs.flatMap((j) => [String(j.id), String(j._id)].filter(Boolean))
+        apiJobs.flatMap((j) =>
+            [String(j.id), String(j._id), String(j.clientId)].filter(
+                (v) => v && v !== "undefined" && v !== "null"
+            )
+        )
     );
     const uniqueLocalJobs = localRecruiterJobs.filter(
-        (j) => !existingKeys.has(String(j.id)) && !existingKeys.has(String(j._id))
+        (j) =>
+            !existingKeys.has(String(j.id)) &&
+            !existingKeys.has(String(j._id)) &&
+            !existingKeys.has(String(j.clientId))
     );
 
     return [...uniqueLocalJobs, ...apiJobs];
@@ -200,13 +207,18 @@ function normalizeRecruiterJob(job) {
         ? job.skills.split(",").map((s) => s.trim()).filter(Boolean)
         : [];
 
-    const generatedId = String(job._id || job.id || `rec_${Date.now()}`);
+    // Ưu tiên _id thật từ MindX Mockup Server cấp nếu có
+    const serverId = job._id ? String(job._id) : "";
+    const clientId = job.clientId ? String(job.clientId) : String(job.id || `rec_${Date.now()}`);
+    const resolvedId = serverId || clientId;
+
     const resolvedLogo = job.companyLogo || job.logo || job.image || "/images/JobVN.png";
     const resolvedCompany = job.companyName || job.company || "";
 
     return {
-        id: generatedId,
-        _id: generatedId,
+        id: resolvedId,
+        _id: serverId || resolvedId,
+        clientId,
         title: job.title || "",
         company: resolvedCompany,
         companyName: resolvedCompany,
@@ -234,10 +246,16 @@ function normalizeRecruiterJob(job) {
 
 // Đăng bài tuyển dụng mới lên MindX Mockup Server & đồng bộ ngay vào danh sách việc làm
 export async function createJobInApi(jobPayload) {
+    const uniqueClientId = `rec_${Date.now()}`;
     const normalizedJob = normalizeRecruiterJob({
         ...jobPayload,
-        id: `rec_${Date.now()}`
+        id: uniqueClientId,
+        clientId: uniqueClientId
     });
+
+    // Không gửi _id giả lên server để tránh server từ chối hoặc trùng khóa
+    const payloadForServer = { ...normalizedJob };
+    delete payloadForServer._id;
 
     let serverSavedJob = null;
 
@@ -249,7 +267,7 @@ export async function createJobInApi(jobPayload) {
                 headers: {
                     "Content-Type": "application/json"
                 },
-                body: JSON.stringify(normalizedJob)
+                body: JSON.stringify(payloadForServer)
             },
             8000,
             1
@@ -261,6 +279,8 @@ export async function createJobInApi(jobPayload) {
             serverSavedJob = normalizeRecruiterJob({
                 ...normalizedJob,
                 ...createdData,
+                _id: createdData._id || createdData.id,
+                clientId: uniqueClientId,
                 recruiterEmail: normalizedJob.recruiterEmail
             });
         }
@@ -277,7 +297,8 @@ export async function createJobInApi(jobPayload) {
         ...currentLocal.filter(
             (item) =>
                 String(item.id) !== String(finalJob.id) &&
-                String(item._id) !== String(finalJob._id)
+                String(item._id) !== String(finalJob._id) &&
+                String(item.clientId) !== String(finalJob.clientId)
         )
     ];
     localStorage.setItem(RECRUITER_JOBS_STORAGE_KEY, JSON.stringify(updatedLocal));
@@ -288,25 +309,68 @@ export async function createJobInApi(jobPayload) {
     return finalJob;
 }
 
-// Xóa tin tuyển dụng trên server, danh sách đồng bộ và dọn sạch đơn ứng tuyển liên quan
-export async function deleteJobInApi(jobId) {
-    const strId = String(jobId);
+// Xóa tin tuyển dụng trên MindX Mockup Server, danh sách đồng bộ và dọn sạch đơn ứng tuyển liên quan
+export async function deleteJobInApi(jobOrId) {
+    const isObj = jobOrId && typeof jobOrId === "object";
+    const rawId = isObj ? jobOrId.id : jobOrId;
+    const rawServerId = isObj ? jobOrId._id : null;
+    const rawClientId = isObj ? jobOrId.clientId : null;
 
+    // Gom tất cả các mã định danh có thể có của tin tuyển dụng này
+    const candidateIds = new Set(
+        [rawId, rawServerId, rawClientId]
+            .filter((v) => v !== undefined && v !== null && String(v).trim() !== "")
+            .map((v) => String(v).trim())
+    );
+
+    // Tra cứu thêm trên dữ liệu thật của Server để chắc chắn lấy đúng _id trong database
     try {
-        await fetchWithTimeoutAndRetry(
-            `${RESOURCE_URL}/${strId}?apiKey=${API_KEY}`,
-            { method: "DELETE" },
-            6000,
-            0
-        );
+        const freshServerJobs = await fetchFreshJobsFromServer();
+        freshServerJobs.forEach((srvJob) => {
+            const sId = String(srvJob._id || "");
+            const jId = String(srvJob.id || "");
+            const cId = String(srvJob.clientId || "");
+
+            const isMatchedById =
+                candidateIds.has(sId) || candidateIds.has(jId) || candidateIds.has(cId);
+
+            // Dự phòng khớp theo tiêu đề + email nhà tuyển dụng nếu bản ghi cũ trên server không lưu clientId
+            const isMatchedByMeta =
+                isObj &&
+                jobOrId.title &&
+                srvJob.title === jobOrId.title &&
+                (srvJob.recruiterEmail || "").toLowerCase() ===
+                    (jobOrId.recruiterEmail || "").toLowerCase();
+
+            if (isMatchedById || isMatchedByMeta) {
+                if (sId) candidateIds.add(sId);
+                if (jId) candidateIds.add(jId);
+                if (cId) candidateIds.add(cId);
+            }
+        });
     } catch {
-        // Bỏ qua nếu server không hỗ trợ xóa theo ID này
+        // Tiếp tục xóa bằng danh sách ID hiện có nếu không tải được server
     }
 
-    // 1. Xóa khỏi danh sách tin đã đăng của Nhà tuyển dụng
-    const updatedLocal = getLocalRecruiterJobs().filter(
-        (item) => String(item.id) !== strId && String(item._id) !== strId
-    );
+    // Gửi lệnh DELETE tới MindX Mockup Server cho từng ID hợp lệ
+    for (const targetId of candidateIds) {
+        try {
+            const res = await fetch(`${RESOURCE_URL}/${encodeURIComponent(targetId)}?apiKey=${API_KEY}`, {
+                method: "DELETE"
+            });
+            if (res.ok) {
+                break; // Đã xóa thành công bản ghi trên server
+            }
+        } catch (err) {
+            console.warn(`Không thể xóa ID ${targetId} trên server:`, err);
+        }
+    }
+
+    // 1. Xóa khỏi danh sách tin đã đăng của Nhà tuyển dụng trong localStorage
+    const updatedLocal = getLocalRecruiterJobs().filter((item) => {
+        const itemIds = [item.id, item._id, item.clientId].map((v) => String(v || ""));
+        return !itemIds.some((idVal) => idVal && candidateIds.has(idVal));
+    });
     localStorage.setItem(RECRUITER_JOBS_STORAGE_KEY, JSON.stringify(updatedLocal));
 
     // 2. Xóa toàn bộ hồ sơ ứng tuyển gắn với tin tuyển dụng này
@@ -315,7 +379,9 @@ export async function deleteJobInApi(jobId) {
         if (rawApps) {
             const apps = JSON.parse(rawApps);
             if (Array.isArray(apps)) {
-                const remainingApps = apps.filter((app) => String(app.jobId) !== strId);
+                const remainingApps = apps.filter(
+                    (app) => !candidateIds.has(String(app.jobId || ""))
+                );
                 localStorage.setItem(APPLICATIONS_STORAGE_KEY, JSON.stringify(remainingApps));
             }
         }
@@ -331,7 +397,7 @@ export async function deleteJobInApi(jobId) {
             if (Array.isArray(savedIds)) {
                 localStorage.setItem(
                     SAVED_JOBS_STORAGE_KEY,
-                    JSON.stringify(savedIds.filter((id) => String(id) !== strId))
+                    JSON.stringify(savedIds.filter((id) => !candidateIds.has(String(id))))
                 );
             }
         }
@@ -339,6 +405,7 @@ export async function deleteJobInApi(jobId) {
         // Bỏ qua
     }
 
+    // Xóa cache để lần gọi getAllJobs() tiếp theo lấy danh sách sạch từ server
     clearJobsCache();
     window.dispatchEvent(new Event("applicationsUpdated"));
     window.dispatchEvent(new Event("jobsUpdated"));
@@ -384,7 +451,10 @@ export async function getJobById(id) {
     const jobs = await getAllJobs();
     return (
         jobs.find(
-            (item) => String(item.id) === String(id) || String(item._id) === String(id)
+            (item) =>
+                String(item.id) === String(id) ||
+                String(item._id) === String(id) ||
+                String(item.clientId) === String(id)
         ) || null
     );
 }
@@ -483,12 +553,13 @@ export async function syncRecruiterJobsFromServer(recruiterUser) {
 
         const mergedMap = new Map();
         [...myLocalJobs, ...matchedFromServer].forEach((job) => {
-            const key = String(job.id || job._id);
+            const normalized = normalizeRecruiterJob({
+                ...job,
+                recruiterEmail: job.recruiterEmail || myEmail
+            });
+            const key = String(normalized.clientId || normalized._id || normalized.id);
             if (key) {
-                mergedMap.set(key, {
-                    ...job,
-                    recruiterEmail: job.recruiterEmail || myEmail
-                });
+                mergedMap.set(key, normalized);
             }
         });
 
