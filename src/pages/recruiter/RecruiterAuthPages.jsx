@@ -136,8 +136,25 @@ export function RecruiterRegisterForm({ onSuccess, onSwitchToLogin }) {
         password: "",
         confirmPassword: ""
     });
+    const [phoneError, setPhoneError] = useState("");
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+
+    // Kiểm tra & chỉ cho phép nhập chữ số (0-9) vào ô số điện thoại
+    const handlePhoneChange = (e) => {
+        const rawValue = e.target.value;
+
+        // Phát hiện nếu người dùng vừa gõ chữ hoặc ký tự không phải số
+        if (/[^0-9]/.test(rawValue)) {
+            setPhoneError("Số điện thoại chỉ được phép nhập số (0-9), không được nhập chữ.");
+        } else {
+            setPhoneError("");
+        }
+
+        // Lọc bỏ toàn bộ ký tự không phải số và giới hạn tối đa 11 chữ số
+        const numericOnly = rawValue.replace(/\D/g, "").slice(0, 11);
+        setForm((prev) => ({ ...prev, phone: numericOnly }));
+    };
 
     const handleLogoSelect = async (e) => {
         const file = e.target.files?.[0];
@@ -174,11 +191,27 @@ export function RecruiterRegisterForm({ onSuccess, onSwitchToLogin }) {
     const handleSubmit = async (e) => {
         e.preventDefault();
         setError("");
+        setPhoneError("");
 
         if (!form.companyLogo) {
             setError("Vui lòng tải lên Logo công ty.");
             return;
         }
+
+        // Kiểm tra chặt chẽ số điện thoại: chỉ gồm 9-11 chữ số và bắt đầu bằng số 0
+        if (!/^\d+$/.test(form.phone)) {
+            const msg = "Số điện thoại không hợp lệ: chỉ được chứa chữ số, không được nhập chữ.";
+            setPhoneError(msg);
+            setError(msg);
+            return;
+        }
+        if (!/^0\d{8,10}$/.test(form.phone)) {
+            const msg = "Số điện thoại phải bắt đầu bằng số 0 và có từ 9 đến 11 chữ số.";
+            setPhoneError(msg);
+            setError(msg);
+            return;
+        }
+
         if (form.password.length < 6) {
             setError("Mật khẩu phải có ít nhất 6 ký tự.");
             return;
@@ -328,12 +361,22 @@ export function RecruiterRegisterForm({ onSuccess, onSwitchToLogin }) {
                         </label>
                         <input
                             type="tel"
+                            inputMode="numeric"
                             required
                             value={form.phone}
-                            onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                            placeholder="0901 234 567"
-                            className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-green-700"
+                            onChange={handlePhoneChange}
+                            placeholder="0901234567"
+                            className={`w-full px-3.5 py-2.5 text-sm border rounded-xl focus:outline-none ${
+                                phoneError
+                                    ? "border-red-500 bg-red-50/30 focus:border-red-600"
+                                    : "border-gray-300 focus:border-green-700"
+                            }`}
                         />
+                        {phoneError && (
+                            <p className="text-[11px] text-red-600 font-medium mt-1">
+                                {phoneError}
+                            </p>
+                        )}
                     </div>
                 </div>
 

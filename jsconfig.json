@@ -1,11 +1,9 @@
 {
   // File này giúp VS Code hiểu đường tắt "@/" để gợi ý code và nhảy tới file khi bấm Ctrl + click
   "compilerOptions": {
-    // baseUrl: "." nghĩa là tính đường dẫn từ thư mục gốc của dự án
-    "baseUrl": ".",
+    // "@/*" (mọi thứ sau @/) tương ứng với "./src/*"
     "paths": {
-      // "@/*" (mọi thứ sau @/) tương ứng với "src/*"
-      "@/*": ["src/*"]
+      "@/*": ["./src/*"]
     }
   },
   // include: chỉ áp dụng cho các file trong thư mục src
