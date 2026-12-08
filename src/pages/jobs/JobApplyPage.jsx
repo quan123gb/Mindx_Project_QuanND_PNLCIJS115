@@ -1,3 +1,4 @@
+
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { Navigate, useLocation, useNavigate, useParams } from "react-router";
 import { Header, LanguageContext } from "@/components/layout/Header/Header";
@@ -11,30 +12,44 @@ import { ROUTES } from "@/constants";
 // 1. KHAI BÁO CÁC ĐỊNH DẠNG ẢNH ĐƯỢC PHÉP TẢI LÊN
 // ==========================================
 
-const ALLOWED_IMAGE_TYPES = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
+const ALLOWED_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp"];
 const MAX_FILE_SIZE_MB = 5;
+
+// Kiểm tra định dạng ảnh dựa trên phần mở rộng của file
+const isAllowedImage = (file) => {
+    const extension = file.name.split(".").pop().toLowerCase();
+    return ALLOWED_IMAGE_EXTENSIONS.includes(extension);
+};
 
 // Hàm nén & chuyển ảnh CV sang Base64 để lưu trữ và hiển thị được bên phía Nhà tuyển dụng
 function resizeCvToBase64(file, maxWidth = 900) {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
+
         reader.onload = (e) => {
             const img = new Image();
+
             img.onload = () => {
                 const canvas = document.createElement("canvas");
                 let { width, height } = img;
+
                 if (width > maxWidth) {
                     height = Math.round((height * maxWidth) / width);
                     width = maxWidth;
                 }
+
                 canvas.width = width;
                 canvas.height = height;
+
                 canvas.getContext("2d").drawImage(img, 0, 0, width, height);
+
                 resolve(canvas.toDataURL("image/jpeg", 0.8));
             };
+
             img.onerror = reject;
             img.src = e.target.result;
         };
+
         reader.onerror = reject;
         reader.readAsDataURL(file);
     });
@@ -53,23 +68,27 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 3. LẤY NGÔN NGỮ HIỆN TẠI
     // ==========================================
+
     const context = useContext(LanguageContext);
     const language = context?.language || "vi";
 
     // ==========================================
     // 4. LẤY THÔNG TIN NGƯỜI DÙNG ĐANG ĐĂNG NHẬP
     // ==========================================
+
     const currentUser = getCurrentUser("candidate") || getCurrentUser();
 
     // ==========================================
     // 5. KHAI BÁO STATE QUẢN LÝ THÔNG TIN CÔNG VIỆC
     // ==========================================
+
     const [job, setJob] = useState(location.state?.job || null);
     const [loadingJob, setLoadingJob] = useState(!location.state?.job);
 
     // ==========================================
     // 6. KHAI BÁO STATE QUẢN LÝ THÔNG TIN ỨNG VIÊN
     // ==========================================
+
     const [fullName, setFullName] = useState(currentUser?.fullName || "");
     const [email, setEmail] = useState(currentUser?.email || "");
     const [phone, setPhone] = useState(currentUser?.phone || "");
@@ -78,6 +97,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 7. KHAI BÁO STATE XỬ LÝ TẢI ẢNH CV / HỒ SƠ
     // ==========================================
+
     const [cvFile, setCvFile] = useState(null);
     const [cvPreview, setCvPreview] = useState("");
     const [fileError, setFileError] = useState("");
@@ -87,6 +107,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 8. KHAI BÁO NỘI DUNG ĐA NGÔN NGỮ
     // ==========================================
+
     const t = {
         vi: {
             loginRequired: "Vui lòng đăng nhập tài khoản để mở trang nộp đơn ứng tuyển!",
@@ -141,6 +162,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 9. TẢI THÔNG TIN CÔNG VIỆC TỪ API
     // ==========================================
+
     useEffect(() => {
         if (!currentUser) return;
 
@@ -166,6 +188,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 10. GIẢI PHÓNG BỘ NHỚ URL XEM TRƯỚC ẢNH
     // ==========================================
+
     useEffect(() => {
         return () => {
             if (cvPreview && cvPreview.startsWith("blob:")) {
@@ -177,6 +200,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 11. KIỂM TRA ĐĂNG NHẬP
     // ==========================================
+
     if (!currentUser) {
         return (
             <Navigate
@@ -193,19 +217,23 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 12. HÀM KIỂM TRA VÀ XỬ LÝ FILE ẢNH
     // ==========================================
+
     const handleFileSelect = (file) => {
         if (!file) return;
 
-        if (!ALLOWED_IMAGE_TYPES.includes(file.type)) {
+        // Kiểm tra định dạng ảnh dựa trên phần mở rộng
+        if (!isAllowedImage(file)) {
             setFileError(t.invalidFileType);
             return;
         }
 
+        // Kiểm tra dung lượng ảnh
         if (file.size > MAX_FILE_SIZE_MB * 1024 * 1024) {
             setFileError(t.invalidFileSize);
             return;
         }
 
+        // Giải phóng URL ảnh cũ
         if (cvPreview && cvPreview.startsWith("blob:")) {
             URL.revokeObjectURL(cvPreview);
         }
@@ -216,7 +244,9 @@ export function JobApplyPage({ onLogin, onRegister }) {
     };
 
     const handleInputFileChange = (e) => {
-        handleFileSelect(e.target.files?.[0]);
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        handleFileSelect(file);
     };
 
     const handleDropFile = (e) => {
@@ -228,14 +258,21 @@ export function JobApplyPage({ onLogin, onRegister }) {
         if (cvPreview && cvPreview.startsWith("blob:")) {
             URL.revokeObjectURL(cvPreview);
         }
+
         setCvFile(null);
         setCvPreview("");
-        if (fileInputRef.current) fileInputRef.current.value = "";
+
+        if (fileInputRef.current) {
+            fileInputRef.current.value = "";
+        }
+
+        setFileError("");
     };
 
     // ==========================================
-    // 13. HÀM XỬ LÝ KHI GỬI HỒ SƠ ỨNG TUYỂN (GỬI SANG NHÀ TUYỂN DỤNG)
+    // 13. HÀM XỬ LÝ KHI GỬI HỒ SƠ ỨNG TUYỂN
     // ==========================================
+
     const handleSubmit = async (e) => {
         e.preventDefault();
 
@@ -250,6 +287,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
         try {
             // Chuyển ảnh CV sang Base64 để Nhà tuyển dụng xem được ảnh hồ sơ
             let cvBase64 = "";
+
             try {
                 cvBase64 = await resizeCvToBase64(cvFile);
             } catch {
@@ -278,6 +316,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
     // ==========================================
     // 14. GIAO DIỆN CHÍNH CỦA TRANG ỨNG TUYỂN
     // ==========================================
+
     const displayCompanyName = job?.companyName || job?.company || "";
 
     return (
@@ -291,6 +330,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                             <p className="text-base font-semibold text-slate-700">
                                 {t.notFound}
                             </p>
+
                             <button
                                 type="button"
                                 onClick={() => navigate(ROUTES.JOBS)}
@@ -315,9 +355,11 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                             <p className="text-xs text-gray-500">
                                                 {t.applyingFor}:
                                             </p>
+
                                             <p className="text-base font-bold text-[#ea7c24] mt-0.5">
                                                 {job.title}
                                             </p>
+
                                             <p className="text-xs font-medium text-gray-700 mt-0.5">
                                                 {displayCompanyName} • {job.location}
                                             </p>
@@ -331,9 +373,11 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                     <div className="w-16 h-16 mx-auto rounded-full bg-green-100 text-green-600 flex items-center justify-center text-3xl font-bold">
                                         ✓
                                     </div>
+
                                     <h2 className="text-xl font-bold text-slate-800">
                                         {t.successTitle}
                                     </h2>
+
                                     <p className="text-sm text-gray-600 max-w-md mx-auto">
                                         {t.successDesc}
                                     </p>
@@ -345,6 +389,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                                 alt="CV đã nộp"
                                                 className="max-h-48 mx-auto rounded-lg object-contain"
                                             />
+
                                             <p className="text-xs text-gray-500 mt-1.5 truncate">
                                                 {cvFile?.name}
                                             </p>
@@ -368,6 +413,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                         <label className="block text-sm font-semibold text-gray-700 mb-1.5">
                                             {t.fullName}
                                         </label>
+
                                         <input
                                             type="text"
                                             required
@@ -383,6 +429,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                             <label className="block text-sm font-semibold text-gray-700 mb-1.5">
                                                 {t.email}
                                             </label>
+
                                             <input
                                                 type="email"
                                                 required
@@ -396,6 +443,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                             <label className="block text-sm font-semibold text-gray-700 mb-1.5">
                                                 {t.phone}
                                             </label>
+
                                             <input
                                                 type="tel"
                                                 required
@@ -415,7 +463,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                         <input
                                             ref={fileInputRef}
                                             type="file"
-                                            accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                                            accept=".png,.jpg,.jpeg,.webp,image/*"
                                             onChange={handleInputFileChange}
                                             className="hidden"
                                         />
@@ -450,6 +498,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                                 <p className="text-sm font-medium text-gray-700">
                                                     {t.uploadHint}
                                                 </p>
+
                                                 <p className="text-xs text-gray-400 mt-1">
                                                     PNG, JPG, JPEG, WEBP
                                                 </p>
@@ -502,6 +551,7 @@ export function JobApplyPage({ onLogin, onRegister }) {
                                         <label className="block text-sm font-semibold text-gray-700 mb-1.5">
                                             {t.coverLetterLabel}
                                         </label>
+
                                         <textarea
                                             rows={4}
                                             value={coverLetter}
