@@ -8,26 +8,30 @@ import { getJobById, fetchAllJobsFromApi } from "@/services/jobApi";
 import { getCurrentUser } from "@/services/authApi";
 import { ROUTES } from "@/constants";
 
+function toBulletList(rawList, rawText) {
+    if (Array.isArray(rawList) && rawList.length > 0) {
+        return rawList.filter(Boolean);
+    }
+    if (typeof rawText === "string" && rawText.trim()) {
+        return rawText
+            .split("\n")
+            .map((line) => line.replace(/^[-•*+]\s*/, "").trim())
+            .filter(Boolean);
+    }
+    return [];
+}
+
 export function JobDetailPage({ onLogin, onRegister }) {
-    // =====================================
-    // 1. LẤY THAM SỐ URL & CONTEXT ĐA NGÔN NGỮ
-    // =====================================
     const { id } = useParams();
     const navigate = useNavigate();
     const context = useContext(LanguageContext);
     const language = context?.language || "vi";
 
-    // =====================================
-    // 2. KHAI BÁO STATE QUẢN LÝ DỮ LIỆU & GIAO DIỆN
-    // =====================================
     const [job, setJob] = useState(null);
     const [relatedJobs, setRelatedJobs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [isSaved, setIsSaved] = useState(false);
 
-    // =====================================
-    // 3. TỪ ĐIỂN ĐA NGÔN NGỮ (VIỆT / ANH)
-    // =====================================
     const t = {
         vi: {
             notFound: "Không tìm thấy thông tin việc làm này.",
@@ -73,9 +77,6 @@ export function JobDetailPage({ onLogin, onRegister }) {
         }
     }[language];
 
-    // =====================================
-    // 4. TẢI DỮ LIỆU CHI TIẾT VIỆC LÀM TỪ API
-    // =====================================
     useEffect(() => {
         let isMounted = true;
         setLoading(true);
@@ -103,9 +104,6 @@ export function JobDetailPage({ onLogin, onRegister }) {
         };
     }, [id]);
 
-    // =====================================
-    // 5. XỬ LÝ CHUYỂN SANG TRANG NỘP ĐƠN (CÓ KIỂM TRA ĐĂNG NHẬP)
-    // =====================================
     const handleApplyNow = () => {
         const currentId = job?.id ?? job?._id ?? id;
         const applyPath = ROUTES.JOB_APPLY.replace(":id", currentId);
@@ -123,9 +121,6 @@ export function JobDetailPage({ onLogin, onRegister }) {
         navigate(applyPath, { state: { job } });
     };
 
-    // =====================================
-    // 6. XỬ LÝ TRẠNG THÁI CHỜ TẢI & KHÔNG TÌM THẤY DỮ LIỆU
-    // =====================================
     if (loading) {
         return (
             <div className="min-h-screen flex flex-col bg-[#f8fafc]">
@@ -160,14 +155,21 @@ export function JobDetailPage({ onLogin, onRegister }) {
         );
     }
 
-    // =====================================
-    // 7. CHUẨN BỊ DỮ LIỆU HIỂN THỊ CÔNG TY & LOGO
-    // =====================================
     const displayCompanyName = job.company || job.companyName || "Doanh nghiệp JobVN";
     const displayLogo = job.companyLogo || job.image || job.logo || "";
     const thumbStyle = job.thumbnailBg || "bg-orange-50 text-[#ea7c24]";
     const shortBadge =
         job.badgeText || displayCompanyName.slice(0, 3).toUpperCase() || "JOB";
+
+    // Tạo đường dẫn liên kết tới trang công ty (dùng companyId nếu có, hoặc fallback bằng slug tên công ty)
+    const companyRouteKey =
+        job.companyId !== undefined && job.companyId !== null && String(job.companyId).trim() !== ""
+            ? String(job.companyId)
+            : `job_comp_${encodeURIComponent(displayCompanyName.trim().toLowerCase())}`;
+    const companyDetailUrl = `${ROUTES.COMPANY_DETAIL.replace(
+        ":id",
+        companyRouteKey
+    )}?name=${encodeURIComponent(displayCompanyName)}`;
 
     const normalizedSkills = Array.isArray(job.skills)
         ? job.skills
@@ -175,9 +177,10 @@ export function JobDetailPage({ onLogin, onRegister }) {
           ? job.skills.split(",").map((s) => s.trim()).filter(Boolean)
           : [];
 
-    // =====================================
-    // 8. GIAO DIỆN HIỂN THỊ CHÍNH (JSX)
-    // =====================================
+    const descriptionBullets = toBulletList(job.descriptionList, job.description);
+    const requirementBullets = toBulletList(job.requirementsList, job.requirements);
+    const benefitBullets = toBulletList(job.benefitsList, job.benefits);
+
     return (
         <div className="min-h-screen flex flex-col bg-[#f8fafc]">
             <Header onLogin={onLogin} onRegister={onRegister} />
@@ -187,8 +190,8 @@ export function JobDetailPage({ onLogin, onRegister }) {
                     {/* KHỐI 1: HEADER THÔNG TIN TỔNG QUAN CÔNG VIỆC */}
                     <div className="bg-white rounded-2xl border border-gray-200 p-6 md:p-8 shadow-xs">
                         <div className="flex flex-col md:flex-row items-start md:items-center gap-6">
-                            {/* Logo hoặc ký hiệu viết tắt của công ty */}
-                            <div
+                            <Link
+                                to={companyDetailUrl}
                                 className={`w-24 h-24 rounded-2xl border border-gray-100 flex items-center justify-center shrink-0 overflow-hidden ${thumbStyle}`}
                             >
                                 {displayLogo ? (
@@ -202,9 +205,8 @@ export function JobDetailPage({ onLogin, onRegister }) {
                                         {shortBadge}
                                     </span>
                                 )}
-                            </div>
+                            </Link>
 
-                            {/* Tiêu đề, tên công ty & 4 thông số tuyển dụng nhanh */}
                             <div className="flex-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-2.5">
                                     {job.isUrgent && (
@@ -218,20 +220,14 @@ export function JobDetailPage({ onLogin, onRegister }) {
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2 mt-2">
-                                    {job.companyId !== undefined ? (
-                                        <Link
-                                            to={ROUTES.COMPANY_DETAIL.replace(":id", job.companyId)}
-                                            className="text-sm md:text-base font-medium text-gray-700 hover:text-[#ea7c24] transition-colors"
-                                        >
-                                            {displayCompanyName}
-                                        </Link>
-                                    ) : (
-                                        <span className="text-sm md:text-base font-medium text-gray-700">
-                                            {displayCompanyName}
-                                        </span>
-                                    )}
+                                    <Link
+                                        to={companyDetailUrl}
+                                        className="text-sm md:text-base font-medium text-gray-700 hover:text-[#ea7c24] transition-colors"
+                                    >
+                                        {displayCompanyName}
+                                    </Link>
 
-                                    {job.verified && (
+                                    {(job.verified || job.isVerified) && (
                                         <span className="w-4 h-4 rounded-full bg-amber-400 text-white flex items-center justify-center shrink-0">
                                             <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
                                                 <path
@@ -272,7 +268,6 @@ export function JobDetailPage({ onLogin, onRegister }) {
                                 </div>
                             </div>
 
-                            {/* Cụm nút hành động bên phải */}
                             <div className="flex sm:flex-row md:flex-col gap-3 w-full md:w-auto shrink-0">
                                 <button
                                     type="button"
@@ -297,17 +292,20 @@ export function JobDetailPage({ onLogin, onRegister }) {
                         </div>
                     </div>
 
-                    {/* KHỐI 2: NỘI DUNG CHI TIẾT (8 CỘT TRÁI) + THÔNG TIN CHUNG (4 CỘT PHẢI) */}
+                    {/* KHỐI 2: NỘI DUNG CHI TIẾT + THÔNG TIN CHUNG */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
                         <div className="lg:col-span-8 bg-white rounded-2xl border border-gray-200 p-6 md:p-8 space-y-6">
+                            {/* MÔ TẢ CÔNG VIỆC */}
                             <div>
                                 <h2 className="text-lg font-bold text-slate-900 border-l-4 border-[#ea7c24] pl-3">
                                     {t.jobDescTitle}
                                 </h2>
-                                {job.description ? (
-                                    <p className="mt-3 text-sm text-gray-700 whitespace-pre-line leading-relaxed">
-                                        {job.description}
-                                    </p>
+                                {descriptionBullets.length > 0 ? (
+                                    <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
+                                        {descriptionBullets.map((item, idx) => (
+                                            <li key={idx}>{item}</li>
+                                        ))}
+                                    </ul>
                                 ) : (
                                     <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
                                         <li>
@@ -325,41 +323,59 @@ export function JobDetailPage({ onLogin, onRegister }) {
                                 )}
                             </div>
 
+                            {/* YÊU CẦU ỨNG VIÊN */}
                             <div>
                                 <h2 className="text-lg font-bold text-slate-900 border-l-4 border-[#ea7c24] pl-3">
                                     {t.reqTitle}
                                 </h2>
-                                <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
-                                    <li>
-                                        Kinh nghiệm: <strong>{job.experience || "Không yêu cầu"}</strong>.
-                                    </li>
-                                    {normalizedSkills.length > 0 && (
+                                {requirementBullets.length > 0 ? (
+                                    <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
+                                        {requirementBullets.map((item, idx) => (
+                                            <li key={idx}>{item}</li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
                                         <li>
-                                            Có kiến thức hoặc kỹ năng về:{" "}
-                                            <strong>{normalizedSkills.join(", ")}</strong>.
+                                            Kinh nghiệm: <strong>{job.experience || "Không yêu cầu"}</strong>.
                                         </li>
-                                    )}
-                                    <li>
-                                        Tinh thần trách nhiệm cao, chủ động trong công việc và có khả năng làm việc nhóm tốt.
-                                    </li>
-                                </ul>
+                                        {normalizedSkills.length > 0 && (
+                                            <li>
+                                                Có kiến thức hoặc kỹ năng về:{" "}
+                                                <strong>{normalizedSkills.join(", ")}</strong>.
+                                            </li>
+                                        )}
+                                        <li>
+                                            Tinh thần trách nhiệm cao, chủ động trong công việc và có khả năng làm việc nhóm tốt.
+                                        </li>
+                                    </ul>
+                                )}
                             </div>
 
+                            {/* QUYỀN LỢI ĐƯỢC HƯỞNG */}
                             <div>
                                 <h2 className="text-lg font-bold text-slate-900 border-l-4 border-[#ea7c24] pl-3">
                                     {t.benefitTitle}
                                 </h2>
-                                <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
-                                    <li>
-                                        Mức thu nhập hấp dẫn: <strong>{job.salary}</strong> (xét tăng lương định kỳ theo năng lực).
-                                    </li>
-                                    <li>
-                                        Được đóng đầy đủ BHXH, BHYT, BHTN theo quy định của Nhà nước.
-                                    </li>
-                                    <li>
-                                        Môi trường làm việc chuyên nghiệp, năng động, cơ hội thăng tiến rõ ràng.
-                                    </li>
-                                </ul>
+                                {benefitBullets.length > 0 ? (
+                                    <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
+                                        {benefitBullets.map((item, idx) => (
+                                            <li key={idx}>{item}</li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <ul className="mt-3 space-y-2 text-sm text-gray-700 list-disc pl-5 leading-relaxed">
+                                        <li>
+                                            Mức thu nhập hấp dẫn: <strong>{job.salary}</strong> (xét tăng lương định kỳ theo năng lực).
+                                        </li>
+                                        <li>
+                                            Được đóng đầy đủ BHXH, BHYT, BHTN theo quy định của Nhà nước.
+                                        </li>
+                                        <li>
+                                            Môi trường làm việc chuyên nghiệp, năng động, cơ hội thăng tiến rõ ràng.
+                                        </li>
+                                    </ul>
+                                )}
                             </div>
                         </div>
 
@@ -373,7 +389,7 @@ export function JobDetailPage({ onLogin, onRegister }) {
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">{t.positionLabel}:</span>
                                         <span className="font-semibold text-slate-800">
-                                            {job.position || "Nhân viên"}
+                                            {job.level || job.position || "Nhân viên"}
                                         </span>
                                     </div>
                                     <div className="flex justify-between">
@@ -414,16 +430,14 @@ export function JobDetailPage({ onLogin, onRegister }) {
                                     </div>
                                 )}
 
-                                {job.companyId !== undefined && (
-                                    <div className="pt-3 border-t border-gray-100">
-                                        <Link
-                                            to={ROUTES.COMPANY_DETAIL.replace(":id", job.companyId)}
-                                            className="block w-full text-center py-2 text-xs font-semibold text-[#ea7c24] border border-[#ea7c24] rounded-lg hover:bg-orange-50 transition-colors"
-                                        >
-                                            {t.viewCompany}
-                                        </Link>
-                                    </div>
-                                )}
+                                <div className="pt-3 border-t border-gray-100">
+                                    <Link
+                                        to={companyDetailUrl}
+                                        className="block w-full text-center py-2 text-xs font-semibold text-[#ea7c24] border border-[#ea7c24] rounded-lg hover:bg-orange-50 transition-colors"
+                                    >
+                                        {t.viewCompany}
+                                    </Link>
+                                </div>
                             </div>
                         </aside>
                     </div>

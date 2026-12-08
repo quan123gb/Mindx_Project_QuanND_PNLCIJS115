@@ -20,14 +20,37 @@ import {
 
 const INITIAL_JOB_FORM = {
     title: "",
-    location: "Hà Nội",
+    location: "TP. Hồ Chí Minh",
     industry: "Công nghệ thông tin",
     salary: "15 - 25 triệu",
     type: "Toàn thời gian",
+    level: "Nhân viên",
     experience: "1 - 2 năm",
+    deadline: "",
+    isUrgent: false,
     skills: "",
-    description: ""
+    description: "",
+    requirements: "",
+    benefits: ""
 };
+
+// Chuyển chuỗi ngày YYYY-MM-DD sang DD/MM/YYYY để hiển thị đồng bộ trên trang Chi tiết việc làm
+function formatDeadline(dateStr) {
+    if (!dateStr) return "30/12/2026";
+    if (dateStr.includes("/")) return dateStr;
+    const [year, month, day] = dateStr.split("-");
+    if (!year || !month || !day) return dateStr;
+    return `${day}/${month}/${year}`;
+}
+
+// Chuyển nội dung nhiều dòng thành mảng từng gạch đầu dòng sạch sẽ
+function parseLinesToArray(text) {
+    if (!text || !text.trim()) return [];
+    return text
+        .split("\n")
+        .map((line) => line.replace(/^[-•*+]\s*/, "").trim())
+        .filter(Boolean);
+}
 
 export function RecruiterPostJobPage() {
     const navigate = useNavigate();
@@ -45,6 +68,19 @@ export function RecruiterPostJobPage() {
     const [deletingJobId, setDeletingJobId] = useState(null);
     const [successNotice, setSuccessNotice] = useState(false);
 
+    // State mở Modal cập nhật thông tin chi tiết Công ty
+    const [isCompanyModalOpen, setIsCompanyModalOpen] = useState(false);
+    const [companyInfoSaved, setCompanyInfoSaved] = useState(false);
+    const [companyProfileForm, setCompanyProfileForm] = useState({
+        companyName: "",
+        companyTagline: "",
+        companyIndustry: "Công nghệ thông tin",
+        companySize: "50 - 150 nhân viên",
+        companyWebsite: "",
+        companyAddress: "",
+        companyDescription: ""
+    });
+
     // State lưu hồ sơ ứng viên đang mở xem CV trong Modal
     const [selectedCvApp, setSelectedCvApp] = useState(null);
 
@@ -55,6 +91,29 @@ export function RecruiterPostJobPage() {
     const [isSendingResult, setIsSendingResult] = useState(false);
 
     const [form, setForm] = useState(INITIAL_JOB_FORM);
+
+    // Nạp thông tin chi tiết công ty đã lưu của nhà tuyển dụng hiện tại
+    const loadCompanyDetails = (user) => {
+        if (!user) return;
+        const emailKey = (user.email || "default").trim().toLowerCase();
+        let savedDetails = {};
+        try {
+            const raw = localStorage.getItem(`jobvn_company_profile_${emailKey}`);
+            if (raw) savedDetails = JSON.parse(raw);
+        } catch {
+            savedDetails = {};
+        }
+
+        setCompanyProfileForm({
+            companyName: savedDetails.companyName || user.companyName || "Doanh nghiệp JobVN",
+            companyTagline: savedDetails.companyTagline || user.companyTagline || "",
+            companyIndustry: savedDetails.companyIndustry || user.companyIndustry || "Công nghệ thông tin",
+            companySize: savedDetails.companySize || user.companySize || "50 - 150 nhân viên",
+            companyWebsite: savedDetails.companyWebsite || user.companyWebsite || "",
+            companyAddress: savedDetails.companyAddress || user.companyAddress || "",
+            companyDescription: savedDetails.companyDescription || user.companyDescription || ""
+        });
+    };
 
     useEffect(() => {
         let lastRecruiterEmail = (getCurrentUser("recruiter")?.email || "").trim().toLowerCase();
@@ -72,6 +131,7 @@ export function RecruiterPostJobPage() {
             }
 
             setRecruiterUser(currentRecruiter);
+            loadCompanyDetails(currentRecruiter);
 
             if (!currentRecruiter) {
                 setPostedJobs([]);
@@ -110,15 +170,19 @@ export function RecruiterPostJobPage() {
             if (e.key === "Escape") {
                 setSelectedCvApp(null);
                 setResultModalApp(null);
+                setIsCompanyModalOpen(false);
             }
         };
-        if (selectedCvApp || resultModalApp) {
+        if (selectedCvApp || resultModalApp || isCompanyModalOpen) {
             window.addEventListener("keydown", handleKeyDown);
         }
         return () => window.removeEventListener("keydown", handleKeyDown);
-    }, [selectedCvApp, resultModalApp]);
+    }, [selectedCvApp, resultModalApp, isCompanyModalOpen]);
 
-    const companyName = recruiterUser?.companyName || "Doanh nghiệp JobVN";
+    const companyName =
+        companyProfileForm.companyName ||
+        recruiterUser?.companyName ||
+        "Doanh nghiệp JobVN";
     const companyLogo = recruiterUser?.companyLogo || recruiterUser?.logo || "";
 
     const t = {
@@ -126,18 +190,31 @@ export function RecruiterPostJobPage() {
             badge: "QUẢN LÝ TIN TUYỂN DỤNG",
             pageTitle: "Đăng Tin Tuyển Dụng Mới",
             pageSubtitle:
-                "Tên công ty và logo được tự động gắn từ tài khoản doanh nghiệp của bạn. Bạn chỉ cần điền thông tin công việc.",
-            companyProfileLabel: "Doanh nghiệp tuyển dụng (tự động từ tài khoản đăng ký)",
+                "Cập nhật thông tin chi tiết công ty và điền đầy đủ mô tả, yêu cầu, quyền lợi để thu hút ứng viên phù hợp.",
+            companyProfileLabel: "Doanh nghiệp tuyển dụng",
+            editCompanyBtn: "Cập nhật thông tin công ty",
+            companySavedToast: "Đã lưu thông tin chi tiết công ty!",
             jobTitleLabel: "Chức danh tuyển dụng (*)",
-            jobTitlePlaceholder: "VD: Lập trình viên Frontend ReactJS",
-            locationLabel: "Khu vực làm việc",
+            jobTitlePlaceholder: "VD: Chuyên Viên Kinh Doanh & Chăm Sóc Khách Hàng Bán Lẻ",
+            locationLabel: "Địa điểm làm việc",
             industryLabel: "Lĩnh vực / Ngành nghề",
             salaryLabel: "Mức lương",
             typeLabel: "Hình thức làm việc",
-            skillsLabel: "Kỹ năng yêu cầu (cách nhau bằng dấu phẩy)",
-            skillsPlaceholder: "VD: ReactJS, Tailwind CSS, Git",
-            descLabel: "Mô tả công việc & Quyền lợi",
-            descPlaceholder: "Nhập mô tả chi tiết công việc, yêu cầu kinh nghiệm và phúc lợi...",
+            levelLabel: "Cấp bậc",
+            experienceLabel: "Kinh nghiệm yêu cầu",
+            deadlineLabel: "Hạn nộp hồ sơ",
+            urgentLabel: "Đánh dấu Tuyển gấp",
+            skillsLabel: "Kỹ năng chuyên môn (cách nhau bằng dấu phẩy)",
+            skillsPlaceholder: "VD: Bán hàng, Chăm sóc khách hàng, Kỹ năng giao tiếp",
+            descLabel: "Mô tả công việc (*)",
+            descPlaceholder:
+                "Nhập từng ý mô tả công việc (mỗi ý 1 dòng)...\nVD: Thực hiện các công việc chuyên môn cho vị trí ứng tuyển.\nPhối hợp chặt chẽ với các bộ phận liên quan để đảm bảo tiến độ.",
+            reqLabel: "Yêu cầu ứng viên (*)",
+            reqPlaceholder:
+                "Nhập từng yêu cầu đối với ứng viên (mỗi ý 1 dòng)...\nVD: Có kiến thức hoặc kỹ năng chuyên môn liên quan.\nTinh thần trách nhiệm cao, chủ động trong công việc.",
+            benefitsLabel: "Quyền lợi được hưởng (*)",
+            benefitsPlaceholder:
+                "Nhập các chế độ đãi ngộ, thưởng, bảo hiểm (mỗi ý 1 dòng)...\nVD: Thu nhập hấp dẫn, xét tăng lương định kỳ.\nĐầy đủ BHXH, BHYT theo quy định nhà nước.",
             submitBtn: "Đăng tin tuyển dụng",
             submittingBtn: "Đang lưu vào hệ thống...",
             successMsg: "Đăng tin thành công! Tin đã được đưa lên trang Tìm việc làm.",
@@ -169,24 +246,37 @@ export function RecruiterPostJobPage() {
             sendingResultBtn: "Đang gửi kết quả...",
             statusAccepted: "Đã chấp nhận",
             statusRejected: "Đã từ chối",
-            statusPending: "Chờ phản hồi"
+            statusPending: "Chờ phản hồi",
+            companyModalTitle: "Cập nhật thông tin chi tiết Công ty",
+            companyModalSub:
+                "Thông tin này sẽ hiển thị đồng bộ trên trang Chi tiết việc làm và Hồ sơ công ty."
         },
         en: {
             badge: "JOB POSTING MANAGEMENT",
             pageTitle: "Post a New Job Opening",
             pageSubtitle:
-                "Company name and logo are automatically attached from your registered account. Just fill in the job details.",
-            companyProfileLabel: "Hiring Company (from registered account)",
+                "Update your company profile and fill in job description, requirements, and benefits to attract top talent.",
+            companyProfileLabel: "Hiring Company",
+            editCompanyBtn: "Update Company Info",
+            companySavedToast: "Company profile updated successfully!",
             jobTitleLabel: "Job Title (*)",
-            jobTitlePlaceholder: "e.g. Frontend ReactJS Developer",
+            jobTitlePlaceholder: "e.g. Retail Sales & Customer Care Specialist",
             locationLabel: "Location",
             industryLabel: "Industry",
             salaryLabel: "Salary Range",
             typeLabel: "Employment Type",
+            levelLabel: "Job Level",
+            experienceLabel: "Required Experience",
+            deadlineLabel: "Application Deadline",
+            urgentLabel: "Mark as Urgent Hiring",
             skillsLabel: "Required Skills (comma-separated)",
-            skillsPlaceholder: "e.g. ReactJS, Tailwind CSS, Git",
-            descLabel: "Job Description & Benefits",
-            descPlaceholder: "Enter responsibilities, requirements, and benefits...",
+            skillsPlaceholder: "e.g. Sales, Customer Care, Communication",
+            descLabel: "Job Description (*)",
+            descPlaceholder: "Enter responsibilities (one bullet per line)...",
+            reqLabel: "Candidate Requirements (*)",
+            reqPlaceholder: "Enter candidate requirements (one bullet per line)...",
+            benefitsLabel: "Benefits & Perks (*)",
+            benefitsPlaceholder: "Enter compensation and benefits (one bullet per line)...",
             submitBtn: "Publish Job Post",
             submittingBtn: "Saving to API...",
             successMsg: "Published successfully! Your job is now live on the Jobs page.",
@@ -217,9 +307,74 @@ export function RecruiterPostJobPage() {
             sendingResultBtn: "Sending...",
             statusAccepted: "Accepted",
             statusRejected: "Rejected",
-            statusPending: "Pending"
+            statusPending: "Pending",
+            companyModalTitle: "Update Detailed Company Information",
+            companyModalSub:
+                "This information will appear on your Job Details and Company Profile pages."
         }
     }[language];
+
+    // Lưu cập nhật thông tin chi tiết công ty
+    const handleSaveCompanyProfile = (e) => {
+        e.preventDefault();
+        const currentRecruiter = getCurrentUser("recruiter") || recruiterUser;
+        const emailKey = (currentRecruiter?.email || "default").trim().toLowerCase();
+
+        try {
+            localStorage.setItem(
+                `jobvn_company_profile_${emailKey}`,
+                JSON.stringify(companyProfileForm)
+            );
+
+            // Đồng bộ luôn vào thông tin tài khoản recruiter đang đăng nhập
+            if (currentRecruiter) {
+                const updatedUser = {
+                    ...currentRecruiter,
+                    ...companyProfileForm
+                };
+                sessionStorage.setItem("jobvn_recruiter_user", JSON.stringify(updatedUser));
+                localStorage.setItem("jobvn_recruiter_user", JSON.stringify(updatedUser));
+                setRecruiterUser(updatedUser);
+            }
+
+            // Đồng bộ vào danh sách công ty nếu có lưu trong localStorage
+            const rawCompanies = localStorage.getItem("jobvn_custom_companies");
+            const customCompanies = rawCompanies ? JSON.parse(rawCompanies) : [];
+            const existingIdx = customCompanies.findIndex(
+                (c) =>
+                    (c.recruiterEmail || "").toLowerCase() === emailKey ||
+                    (c.name || "").toLowerCase() === companyProfileForm.companyName.toLowerCase()
+            );
+
+            const companyRecord = {
+                id: existingIdx >= 0 ? customCompanies[existingIdx].id : `comp_${Date.now()}`,
+                name: companyProfileForm.companyName,
+                tagline: companyProfileForm.companyTagline,
+                industry: companyProfileForm.companyIndustry,
+                size: companyProfileForm.companySize,
+                website: companyProfileForm.companyWebsite,
+                address: companyProfileForm.companyAddress,
+                location: companyProfileForm.companyAddress || form.location,
+                description: companyProfileForm.companyDescription,
+                logo: companyLogo,
+                recruiterEmail: currentRecruiter?.email || ""
+            };
+
+            if (existingIdx >= 0) {
+                customCompanies[existingIdx] = { ...customCompanies[existingIdx], ...companyRecord };
+            } else {
+                customCompanies.unshift(companyRecord);
+            }
+            localStorage.setItem("jobvn_custom_companies", JSON.stringify(customCompanies));
+            window.dispatchEvent(new Event("authChange"));
+        } catch {
+            // Bỏ qua nếu trình duyệt chặn storage
+        }
+
+        setIsCompanyModalOpen(false);
+        setCompanyInfoSaved(true);
+        setTimeout(() => setCompanyInfoSaved(false), 3500);
+    };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -228,12 +383,32 @@ export function RecruiterPostJobPage() {
         setIsSubmitting(true);
         try {
             const currentRecruiter = getCurrentUser("recruiter") || recruiterUser;
+            const resolvedCompanyName =
+                companyProfileForm.companyName ||
+                currentRecruiter?.companyName ||
+                companyName;
+
+            const descriptionList = parseLinesToArray(form.description);
+            const requirementsList = parseLinesToArray(form.requirements);
+            const benefitsList = parseLinesToArray(form.benefits);
+
             await createJobInApi({
                 ...form,
-                companyName: currentRecruiter?.companyName || companyName,
-                company: currentRecruiter?.companyName || companyName,
+                deadline: formatDeadline(form.deadline),
+                description: form.description.trim(),
+                descriptionList,
+                requirements: form.requirements.trim(),
+                requirementsList,
+                benefits: form.benefits.trim(),
+                benefitsList,
+                companyName: resolvedCompanyName,
+                company: resolvedCompanyName,
                 companyLogo: currentRecruiter?.companyLogo || currentRecruiter?.logo || companyLogo,
                 logo: currentRecruiter?.companyLogo || currentRecruiter?.logo || companyLogo,
+                companyAddress: companyProfileForm.companyAddress,
+                companyWebsite: companyProfileForm.companyWebsite,
+                companySize: companyProfileForm.companySize,
+                companyDescription: companyProfileForm.companyDescription,
                 recruiterEmail: currentRecruiter?.email || ""
             });
 
@@ -252,10 +427,8 @@ export function RecruiterPostJobPage() {
 
         setDeletingJobId(targetKey);
         try {
-            // Truyền cả object job để xóa chính xác _id trên MindX Mockup Server
             await deleteJobInApi(job);
 
-            // Xóa các đơn ứng tuyển liên quan theo cả _id, id và clientId
             const idsToClean = new Set(
                 [job._id, job.id, job.clientId].filter(Boolean).map(String)
             );
@@ -274,7 +447,6 @@ export function RecruiterPostJobPage() {
         }
     };
 
-    // Xóa vĩnh viễn 1 hồ sơ ứng viên khỏi API MindX sau khi đã trả kết quả
     const handleDeleteApplication = async (app) => {
         if (!window.confirm(t.confirmDeleteApp)) return;
 
@@ -352,37 +524,62 @@ export function RecruiterPostJobPage() {
                     </div>
 
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                        {/* Cột trái: Form Đăng tin */}
+                        {/* Cột trái: Form Đăng tin & Thông tin chi tiết */}
                         <form
                             onSubmit={handleSubmit}
                             className="lg:col-span-7 bg-white/95 backdrop-blur-xs rounded-2xl border border-gray-100 p-6 md:p-7 space-y-4 shadow-[0_8px_30px_rgba(0,0,0,0.06)]"
                         >
-                            {/* Thẻ Công ty & Logo */}
-                            <div className="p-3.5 rounded-xl bg-green-50/70 border border-green-200 flex items-center gap-3.5">
-                                {companyLogo ? (
-                                    <img
-                                        src={companyLogo}
-                                        alt={companyName}
-                                        className="w-12 h-12 rounded-xl object-contain bg-white border border-gray-200 p-1 shrink-0"
-                                    />
-                                ) : (
-                                    <div className="w-12 h-12 rounded-xl bg-green-700 text-white font-bold text-lg flex items-center justify-center shrink-0">
-                                        {companyName.charAt(0).toUpperCase()}
+                            {/* Thẻ Công ty & Nút cập nhật thông tin chi tiết công ty */}
+                            <div className="p-4 rounded-xl bg-green-50/70 border border-green-200 space-y-3">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <div className="flex items-center gap-3.5 min-w-0">
+                                        {companyLogo ? (
+                                            <img
+                                                src={companyLogo}
+                                                alt={companyName}
+                                                className="w-12 h-12 rounded-xl object-contain bg-white border border-gray-200 p-1 shrink-0"
+                                            />
+                                        ) : (
+                                            <div className="w-12 h-12 rounded-xl bg-green-700 text-white font-bold text-lg flex items-center justify-center shrink-0">
+                                                {companyName.charAt(0).toUpperCase()}
+                                            </div>
+                                        )}
+                                        <div className="min-w-0">
+                                            <p className="text-[11px] font-semibold uppercase tracking-wide text-green-700">
+                                                {t.companyProfileLabel}
+                                            </p>
+                                            <p className="text-base font-bold text-slate-900 truncate">
+                                                {companyName}
+                                            </p>
+                                            <p className="text-xs text-gray-500 truncate">
+                                                {companyProfileForm.companySize}
+                                                {companyProfileForm.companyAddress
+                                                    ? ` • ${companyProfileForm.companyAddress}`
+                                                    : ""}
+                                            </p>
+                                        </div>
                                     </div>
-                                )}
-                                <div className="min-w-0">
-                                    <p className="text-[11px] font-semibold uppercase tracking-wide text-green-700">
-                                        {t.companyProfileLabel}
-                                    </p>
-                                    <p className="text-base font-bold text-slate-900 truncate">
-                                        {companyName}
-                                    </p>
-                                    {recruiterUser?.email && (
-                                        <p className="text-xs text-gray-500 truncate">
-                                            {recruiterUser.fullName} • {recruiterUser.email}
-                                        </p>
-                                    )}
+
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsCompanyModalOpen(true)}
+                                        className="px-3.5 py-2 rounded-xl bg-white hover:bg-green-700 text-green-800 hover:text-white border border-green-300 text-xs font-bold transition-colors cursor-pointer shrink-0"
+                                    >
+                                        ✏️ {t.editCompanyBtn}
+                                    </button>
                                 </div>
+
+                                {companyProfileForm.companyDescription && (
+                                    <p className="text-xs text-gray-600 bg-white/80 p-2.5 rounded-lg border border-green-100 line-clamp-2">
+                                        {companyProfileForm.companyDescription}
+                                    </p>
+                                )}
+
+                                {companyInfoSaved && (
+                                    <p className="text-xs font-semibold text-green-700">
+                                        ✓ {t.companySavedToast}
+                                    </p>
+                                )}
                             </div>
 
                             {successNotice && (
@@ -401,9 +598,22 @@ export function RecruiterPostJobPage() {
                             )}
 
                             <div>
-                                <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                                    {t.jobTitleLabel}
-                                </label>
+                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                    <label className="block text-xs font-semibold text-gray-600">
+                                        {t.jobTitleLabel}
+                                    </label>
+                                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={form.isUrgent}
+                                            onChange={(e) =>
+                                                setForm({ ...form, isUrgent: e.target.checked })
+                                            }
+                                            className="rounded border-gray-300 text-red-600 focus:ring-red-500"
+                                        />
+                                        ⚡ {t.urgentLabel}
+                                    </label>
+                                </div>
                                 <input
                                     type="text"
                                     required
@@ -416,7 +626,23 @@ export function RecruiterPostJobPage() {
                                 />
                             </div>
 
+                            {/* Thông tin chung (hiển thị bên cột phải trang Chi tiết việc làm) */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                                        {t.salaryLabel}
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={form.salary}
+                                        onChange={(e) =>
+                                            setForm({ ...form, salary: e.target.value })
+                                        }
+                                        placeholder="VD: 10 - 15 triệu"
+                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
+                                    />
+                                </div>
+
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-600 mb-1.5">
                                         {t.locationLabel}
@@ -428,14 +654,85 @@ export function RecruiterPostJobPage() {
                                         }
                                         className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
                                     >
-                                        <option value="Hà Nội">Hà Nội</option>
                                         <option value="TP. Hồ Chí Minh">TP. Hồ Chí Minh</option>
+                                        <option value="Hà Nội">Hà Nội</option>
                                         <option value="Đà Nẵng">Đà Nẵng</option>
                                         <option value="Cần Thơ">Cần Thơ</option>
                                         <option value="Hải Phòng">Hải Phòng</option>
                                     </select>
                                 </div>
 
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                                        {t.levelLabel}
+                                    </label>
+                                    <select
+                                        value={form.level}
+                                        onChange={(e) =>
+                                            setForm({ ...form, level: e.target.value })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
+                                    >
+                                        <option value="Nhân viên">Nhân viên</option>
+                                        <option value="Chuyên viên">Chuyên viên</option>
+                                        <option value="Trưởng nhóm / Leader">Trưởng nhóm / Leader</option>
+                                        <option value="Quản lý / Trưởng phòng">Quản lý / Trưởng phòng</option>
+                                        <option value="Thực tập sinh">Thực tập sinh</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                                        {t.experienceLabel}
+                                    </label>
+                                    <select
+                                        value={form.experience}
+                                        onChange={(e) =>
+                                            setForm({ ...form, experience: e.target.value })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
+                                    >
+                                        <option value="Chưa có kinh nghiệm">Chưa có kinh nghiệm</option>
+                                        <option value="Dưới 1 năm">Dưới 1 năm</option>
+                                        <option value="1 - 2 năm">1 - 2 năm</option>
+                                        <option value="2 - 5 năm">2 - 5 năm</option>
+                                        <option value="Trên 5 năm">Trên 5 năm</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                                        {t.typeLabel}
+                                    </label>
+                                    <select
+                                        value={form.type}
+                                        onChange={(e) =>
+                                            setForm({ ...form, type: e.target.value })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
+                                    >
+                                        <option value="Toàn thời gian">Toàn thời gian</option>
+                                        <option value="Bán thời gian">Bán thời gian</option>
+                                        <option value="Thực tập">Thực tập</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                                        {t.deadlineLabel}
+                                    </label>
+                                    <input
+                                        type="date"
+                                        value={form.deadline}
+                                        onChange={(e) =>
+                                            setForm({ ...form, deadline: e.target.value })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-600 mb-1.5">
                                         {t.industryLabel}
@@ -457,62 +754,65 @@ export function RecruiterPostJobPage() {
 
                                 <div>
                                     <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                                        {t.salaryLabel}
+                                        {t.skillsLabel}
                                     </label>
                                     <input
                                         type="text"
-                                        value={form.salary}
+                                        value={form.skills}
                                         onChange={(e) =>
-                                            setForm({ ...form, salary: e.target.value })
+                                            setForm({ ...form, skills: e.target.value })
                                         }
+                                        placeholder={t.skillsPlaceholder}
                                         className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
                                     />
                                 </div>
-
-                                <div>
-                                    <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                                        {t.typeLabel}
-                                    </label>
-                                    <select
-                                        value={form.type}
-                                        onChange={(e) =>
-                                            setForm({ ...form, type: e.target.value })
-                                        }
-                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
-                                    >
-                                        <option value="Toàn thời gian">Toàn thời gian</option>
-                                        <option value="Bán thời gian">Bán thời gian</option>
-                                        <option value="Thực tập">Thực tập</option>
-                                    </select>
-                                </div>
                             </div>
 
+                            {/* 3 phần nội dung chi tiết công việc */}
                             <div>
                                 <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                                    {t.skillsLabel}
+                                    {t.descLabel}
                                 </label>
-                                <input
-                                    type="text"
-                                    value={form.skills}
+                                <textarea
+                                    rows={3}
+                                    required
+                                    value={form.description}
                                     onChange={(e) =>
-                                        setForm({ ...form, skills: e.target.value })
+                                        setForm({ ...form, description: e.target.value })
                                     }
-                                    placeholder={t.skillsPlaceholder}
+                                    placeholder={t.descPlaceholder}
                                     className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
                                 />
                             </div>
 
                             <div>
                                 <label className="block text-xs font-semibold text-gray-600 mb-1.5">
-                                    {t.descLabel}
+                                    {t.reqLabel}
                                 </label>
                                 <textarea
-                                    rows={4}
-                                    value={form.description}
+                                    rows={3}
+                                    required
+                                    value={form.requirements}
                                     onChange={(e) =>
-                                        setForm({ ...form, description: e.target.value })
+                                        setForm({ ...form, requirements: e.target.value })
                                     }
-                                    placeholder={t.descPlaceholder}
+                                    placeholder={t.reqPlaceholder}
+                                    className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-600 mb-1.5">
+                                    {t.benefitsLabel}
+                                </label>
+                                <textarea
+                                    rows={3}
+                                    required
+                                    value={form.benefits}
+                                    onChange={(e) =>
+                                        setForm({ ...form, benefits: e.target.value })
+                                    }
+                                    placeholder={t.benefitsPlaceholder}
                                     className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl bg-white focus:outline-none focus:border-[#ea7c24]"
                                 />
                             </div>
@@ -744,6 +1044,169 @@ export function RecruiterPostJobPage() {
                     </div>
                 </div>
             </main>
+
+            {/* MODAL CẬP NHẬT THÔNG TIN CHI TIẾT CÔNG TY */}
+            {isCompanyModalOpen && (
+                <div
+                    onClick={() => setIsCompanyModalOpen(false)}
+                    className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+                >
+                    <form
+                        onSubmit={handleSaveCompanyProfile}
+                        onClick={(e) => e.stopPropagation()}
+                        className="bg-white rounded-2xl border border-gray-200 shadow-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden"
+                    >
+                        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3">
+                            <div>
+                                <h3 className="text-base sm:text-lg font-bold text-green-900">
+                                    {t.companyModalTitle}
+                                </h3>
+                                <p className="text-xs text-gray-500 mt-0.5">
+                                    {t.companyModalSub}
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setIsCompanyModalOpen(false)}
+                                className="w-8 h-8 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center font-bold cursor-pointer shrink-0"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        <div className="p-6 space-y-4 overflow-y-auto">
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                    Tên Công ty / Doanh nghiệp (*)
+                                </label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={companyProfileForm.companyName}
+                                    onChange={(e) =>
+                                        setCompanyProfileForm({
+                                            ...companyProfileForm,
+                                            companyName: e.target.value
+                                        })
+                                    }
+                                    className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-green-700"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                    Khẩu hiệu / Lĩnh vực hoạt động ngắn gọn
+                                </label>
+                                <input
+                                    type="text"
+                                    value={companyProfileForm.companyTagline}
+                                    onChange={(e) =>
+                                        setCompanyProfileForm({
+                                            ...companyProfileForm,
+                                            companyTagline: e.target.value
+                                        })
+                                    }
+                                    placeholder="VD: Giải pháp công nghệ & chuyển đổi số hàng đầu Việt Nam"
+                                    className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-green-700"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                        Quy mô nhân sự
+                                    </label>
+                                    <select
+                                        value={companyProfileForm.companySize}
+                                        onChange={(e) =>
+                                            setCompanyProfileForm({
+                                                ...companyProfileForm,
+                                                companySize: e.target.value
+                                            })
+                                        }
+                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-green-700"
+                                    >
+                                        <option value="10 - 50 nhân viên">10 - 50 nhân viên</option>
+                                        <option value="50 - 150 nhân viên">50 - 150 nhân viên</option>
+                                        <option value="150 - 500 nhân viên">150 - 500 nhân viên</option>
+                                        <option value="Trên 500 nhân viên">Trên 500 nhân viên</option>
+                                    </select>
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                        Website doanh nghiệp
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={companyProfileForm.companyWebsite}
+                                        onChange={(e) =>
+                                            setCompanyProfileForm({
+                                                ...companyProfileForm,
+                                                companyWebsite: e.target.value
+                                            })
+                                        }
+                                        placeholder="https://congty.vn"
+                                        className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-green-700"
+                                    />
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                    Địa chỉ trụ sở chính
+                                </label>
+                                <input
+                                    type="text"
+                                    value={companyProfileForm.companyAddress}
+                                    onChange={(e) =>
+                                        setCompanyProfileForm({
+                                            ...companyProfileForm,
+                                            companyAddress: e.target.value
+                                        })
+                                    }
+                                    placeholder="VD: Quận 1, TP. Hồ Chí Minh"
+                                    className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-green-700"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-semibold text-gray-700 mb-1.5">
+                                    Giới thiệu chi tiết về Công ty
+                                </label>
+                                <textarea
+                                    rows={4}
+                                    value={companyProfileForm.companyDescription}
+                                    onChange={(e) =>
+                                        setCompanyProfileForm({
+                                            ...companyProfileForm,
+                                            companyDescription: e.target.value
+                                        })
+                                    }
+                                    placeholder="Nhập lịch sử hình thành, môi trường làm việc, sản phẩm dịch vụ và văn hóa doanh nghiệp..."
+                                    className="w-full px-3.5 py-2.5 text-sm border border-gray-300 rounded-xl focus:outline-none focus:border-green-700"
+                                />
+                            </div>
+                        </div>
+
+                        <div className="px-6 py-3.5 border-t border-gray-100 bg-gray-50 flex items-center justify-end gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setIsCompanyModalOpen(false)}
+                                className="px-4 py-2 rounded-xl bg-white border border-gray-300 hover:bg-gray-100 text-gray-700 text-xs sm:text-sm font-semibold cursor-pointer"
+                            >
+                                {t.closeBtn}
+                            </button>
+                            <button
+                                type="submit"
+                                className="px-4 py-2 rounded-xl bg-green-700 hover:bg-green-800 text-white text-xs sm:text-sm font-bold cursor-pointer"
+                            >
+                                Lưu thông tin công ty
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
 
             {/* MODAL TRẢ KẾT QUẢ ỨNG TUYỂN CHO ỨNG VIÊN */}
             {resultModalApp && (

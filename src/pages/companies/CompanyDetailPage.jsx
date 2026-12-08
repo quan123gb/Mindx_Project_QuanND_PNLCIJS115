@@ -1,34 +1,29 @@
-
-import React, { useState, useEffect, useContext } from "react";
-import { useParams, useNavigate } from "react-router";
+import React, { useState, useEffect, useContext, useRef } from "react";
+import { useParams, useNavigate, useSearchParams } from "react-router";
 import { Header, LanguageContext } from "@/components/layout/Header/Header";
 import { Footer } from "@/components/layout/Footer/Footer";
+import { JobCard } from "@/components/common/JobCard";
 import { getCompanyById } from "@/services/companyApi";
+import { fetchAllJobsFromApi } from "@/services/jobApi";
 import { ROUTES } from "@/constants";
 
+function normalizeName(name) {
+    return (name || "").trim().toLowerCase();
+}
+
 export function CompanyDetailPage({ onLogin, onRegister }) {
-
-    // Lấy id của công ty từ URL bằng useParams().
-    // Ví dụ: /companies/123 thì id = 123.
     const { id } = useParams();
-
-    // Khởi tạo navigate để chuyển hướng sang các trang khác.
+    const [searchParams] = useSearchParams();
     const navigate = useNavigate();
-
-    // useContext lấy ngôn ngữ hiện tại từ LanguageContext.
-    // language có thể là "vi" (Tiếng Việt) hoặc "en" (Tiếng Anh).
     const { language } = useContext(LanguageContext);
+    const jobsSectionRef = useRef(null);
 
-    // State lưu thông tin chi tiết của công ty.
-    // Ban đầu là null vì chưa lấy dữ liệu từ API.
     const [company, setCompany] = useState(null);
-
-    // State kiểm tra trạng thái tải dữ liệu.
-    // Ban đầu là true vì trang cần lấy thông tin công ty.
+    const [companyJobs, setCompanyJobs] = useState([]);
     const [loading, setLoading] = useState(true);
 
-    // Đối tượng chứa nội dung hiển thị theo từng ngôn ngữ.
-    // Dựa vào language để chọn bộ nội dung tiếng Việt hoặc tiếng Anh.
+    const companyNameQuery = searchParams.get("name") || "";
+
     const t = {
         vi: {
             loading: "Đang tải thông tin công ty...",
@@ -42,12 +37,16 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
             industry: "Lĩnh vực công ty",
             website: "Website",
             about: "Giới Thiệu Công Ty",
+            noDescription: "Doanh nghiệp đang cập nhật thông tin giới thiệu chi tiết.",
             benefits: "Quyền Lợi Công Việc",
             contactInfo: "Thông Tin Liên Hệ",
             contactPerson: "Liên hệ",
             address: "Địa chỉ",
             share: "Chia Sẻ Công Ty",
             map: "Bản Đồ",
+            openJobsTitle: "Việc làm đang tuyển tại",
+            noOpenJobs: "Hiện tại công ty chưa có tin tuyển dụng nào đang mở.",
+            viewAllJobsPage: "Xem trên trang Tìm việc làm →"
         },
         en: {
             loading: "Loading company details...",
@@ -61,83 +60,109 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
             industry: "Industry",
             website: "Website",
             about: "About Company",
+            noDescription: "Company description is being updated.",
             benefits: "Job Benefits",
             contactInfo: "Contact Information",
             contactPerson: "Contact Person",
             address: "Address",
             share: "Share Company",
             map: "Map",
-        },
+            openJobsTitle: "Open Positions at",
+            noOpenJobs: "No open job postings from this company at the moment.",
+            viewAllJobsPage: "View on Find Jobs Page →"
+        }
     }[language];
 
-    // useEffect gọi API lấy thông tin công ty theo id trên URL.
-    // Mỗi khi id thay đổi thì useEffect sẽ chạy lại.
     useEffect(() => {
-
-        // Biến kiểm tra component còn tồn tại hay không.
-        // Tránh cập nhật state khi component đã bị gỡ khỏi giao diện.
         let isMounted = true;
-
-        // Bắt đầu quá trình tải dữ liệu.
         setLoading(true);
 
-        // Gọi API lấy thông tin chi tiết công ty theo id.
-        getCompanyById(id)
-            .then((data) => {
+        const loadCompanyAndJobs = async () => {
+            try {
+                // Ưu tiên tìm theo id; nếu không khớp thì tìm theo query ?name=
+                let foundCompany = await getCompanyById(id);
+                if (!foundCompany && companyNameQuery) {
+                    foundCompany = await getCompanyById(companyNameQuery);
+                }
 
-                // Nếu component vẫn tồn tại thì lưu dữ liệu công ty vào state.
-                if (isMounted) setCompany(data || null);
-            })
-            .catch((err) => {
+                const allJobs = await fetchAllJobsFromApi();
+                if (!isMounted) return;
 
-                // Nếu API xảy ra lỗi thì hiển thị lỗi trong Console.
+                if (foundCompany) {
+                    const targetId = String(foundCompany.id ?? foundCompany._id ?? "");
+                    const targetNameKey = normalizeName(foundCompany.name);
+
+                    const matchedJobs = (Array.isArray(allJobs) ? allJobs : []).filter(
+                        (job) => {
+                            const jCompId = String(job.companyId ?? job.company_id ?? "");
+                            const jCompNameKey = normalizeName(
+                                job.companyName || job.company
+                            );
+                            return (
+                                (targetId && jCompId && jCompId === targetId) ||
+                                (targetNameKey && jCompNameKey === targetNameKey)
+                            );
+                        }
+                    );
+
+                    setCompany({
+                        ...foundCompany,
+                        jobCount: matchedJobs.length
+                    });
+                    setCompanyJobs(matchedJobs);
+                } else {
+                    setCompany(null);
+                    setCompanyJobs([]);
+                }
+            } catch (err) {
                 console.error(err);
-
-                // Nếu component vẫn tồn tại thì đặt company về null.
-                if (isMounted) setCompany(null);
-            })
-            .finally(() => {
-
-                // Dù thành công hay thất bại thì kết thúc trạng thái tải.
+                if (isMounted) {
+                    setCompany(null);
+                    setCompanyJobs([]);
+                }
+            } finally {
                 if (isMounted) setLoading(false);
-            });
-
-        // Hàm cleanup chạy khi component bị gỡ hoặc id thay đổi.
-        return () => {
-            isMounted = false;
+            }
         };
 
-    }, [id]);
+        loadCompanyAndJobs();
+        window.addEventListener("jobsUpdated", loadCompanyAndJobs);
+        window.addEventListener("authChange", loadCompanyAndJobs);
 
-    // Xác định ID công ty để sử dụng khi chuyển sang trang việc làm.
-    // Ưu tiên company.id, nếu không có thì lấy company._id.
-    // Nếu cả hai không có thì sử dụng id từ URL.
-    const companyId = company?.id ?? company?._id ?? id;
+        return () => {
+            isMounted = false;
+            window.removeEventListener("jobsUpdated", loadCompanyAndJobs);
+            window.removeEventListener("authChange", loadCompanyAndJobs);
+        };
+    }, [id, companyNameQuery]);
+
+    // Khi bấm nút "Đang tuyển (2)" -> cuộn mượt xuống danh sách việc làm của công ty
+    const handleScrollToJobs = () => {
+        if (jobsSectionRef.current) {
+            jobsSectionRef.current.scrollIntoView({
+                behavior: "smooth",
+                block: "start"
+            });
+        }
+    };
+
+    const companyLogo = company?.logo || company?.image || "";
+    const contactDisplay = [company?.contactName, company?.contactPhone || company?.contactEmail]
+        .filter(Boolean)
+        .join(" • ");
 
     return (
         <div className="min-h-screen flex flex-col bg-gray-50">
-
-            {/* Header chung của website, nhận các hàm đăng nhập và đăng ký. */}
             <Header onLogin={onLogin} onRegister={onRegister} />
 
             <main className="flex-1 pb-12">
-
-                {/* KIỂM TRA TRẠNG THÁI HIỂN THỊ DỮ LIỆU */}
-
                 {loading ? (
-
-                    // Trường hợp 1: Đang tải dữ liệu từ API.
                     <div className="py-24 text-center text-gray-500">
                         {t.loading}
                     </div>
-
                 ) : !company ? (
-
-                    // Trường hợp 2: Không tìm thấy thông tin công ty hoặc API bị lỗi.
                     <div className="py-24 text-center">
                         <p className="mb-4 text-gray-600">{t.notFound}</p>
-
-                        {/* Nhấn nút để quay về trang chủ. */}
                         <button
                             onClick={() => navigate(ROUTES.HOME)}
                             className="rounded-lg bg-green-700 px-5 py-2.5 text-white font-medium hover:bg-green-800 cursor-pointer"
@@ -145,64 +170,67 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                             {t.backHome}
                         </button>
                     </div>
-
                 ) : (
-
-                    // Trường hợp 3: Đã tải thành công và có dữ liệu công ty.
-                    <div className="mx-auto max-w-6xl px-4 pt-6">
-
+                    <div className="mx-auto max-w-6xl px-4 pt-6 space-y-6">
                         {/* =====================================
                             HEADER CARD + BANNER XANH
                         ===================================== */}
-
-                        <div className="mb-6 overflow-hidden rounded-xl bg-white shadow-sm border border-gray-100">
-
-                            {/* Banner xanh dương phía trên thông tin công ty. */}
+                        <div className="overflow-hidden rounded-xl bg-white shadow-sm border border-gray-100">
                             <div className="h-44 w-full bg-gradient-to-r from-blue-700 via-blue-600 to-indigo-500" />
 
-                            {/* Thanh thông tin chính của công ty. */}
                             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 px-6 pb-6 pt-3">
                                 <div className="flex flex-col sm:flex-row sm:items-end gap-4">
+                                    {/* Logo ảnh thật hoặc chữ viết tắt */}
+                                    {companyLogo ? (
+                                        <div className="-mt-14 flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border-4 border-white bg-white p-1.5 shadow-md overflow-hidden">
+                                            <img
+                                                src={companyLogo}
+                                                alt={company.name}
+                                                className="h-full w-full object-contain"
+                                            />
+                                        </div>
+                                    ) : (
+                                        <div
+                                            style={{
+                                                backgroundColor:
+                                                    company.logoColor || "#16a34a"
+                                            }}
+                                            className="-mt-14 flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border-4 border-white text-white text-2xl font-bold shadow-md"
+                                        >
+                                            {company.shortName ||
+                                                (company.name || "DN")
+                                                    .slice(0, 2)
+                                                    .toUpperCase()}
+                                        </div>
+                                    )}
 
-                                    {/* Logo công ty được đặt đè lên banner.
-                                        backgroundColor lấy từ dữ liệu API.
-                                        Nếu không có logoColor thì sử dụng màu mặc định. */}
-                                    <div
-                                        style={{
-                                            backgroundColor:
-                                                company.logoColor || "#16a34a",
-                                        }}
-                                        className="-mt-14 flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border-4 border-white text-white text-2xl font-bold shadow-md"
-                                    >
-                                        {company.shortName}
-                                    </div>
+                                    <div className="pb-1">
+                                        <div className="flex items-center gap-2">
+                                            <h1 className="text-xl md:text-2xl font-bold text-gray-800">
+                                                {company.name}
+                                            </h1>
 
-                                    {/* Hiển thị tên công ty. */}
-                                    <div className="flex items-center gap-2 pb-1">
-                                        <h1 className="text-xl md:text-2xl font-bold text-gray-800">
-                                            {company.name}
-                                        </h1>
-
-                                        {/* Nếu công ty đã xác minh thì hiển thị dấu tích. */}
-                                        {company.isVerified && (
-                                            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-yellow-400 text-xs text-white font-bold">
-                                                ✓
-                                            </span>
+                                            {(company.isVerified || company.verified) && (
+                                                <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-yellow-400 text-xs text-white font-bold">
+                                                    ✓
+                                                </span>
+                                            )}
+                                        </div>
+                                        {company.tagline && (
+                                            <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
+                                                {company.tagline}
+                                            </p>
                                         )}
                                     </div>
                                 </div>
 
-                                {/* Nút Đang tuyển.
-                                    Khi nhấn sẽ chuyển sang trang việc làm
-                                    và truyền companyId để lọc việc làm của công ty này. */}
+                                {/* Nút Đang tuyển: cuộn tới danh sách công việc đã đăng của công ty */}
                                 <button
                                     type="button"
-                                    onClick={() =>
-                                        navigate(`${ROUTES.JOBS}?companyId=${companyId}`)
-                                    }
-                                    className="self-start md:self-center rounded-lg bg-orange-500 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-orange-600 transition cursor-pointer"
+                                    onClick={handleScrollToJobs}
+                                    className="self-start md:self-center rounded-lg bg-[#ea7c24] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#d66a15] transition cursor-pointer"
                                 >
-                                    {t.hiring} ({company.jobCount || 0})
+                                    {t.hiring} ({companyJobs.length})
                                 </button>
                             </div>
                         </div>
@@ -210,12 +238,9 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                         {/* =====================================
                             NỘI DUNG CHÍNH 2 CỘT
                         ===================================== */}
-
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-                            {/* CỘT TRÁI (chiếm 2/3 chiều rộng trên màn hình lớn). */}
+                            {/* CỘT TRÁI (2/3) */}
                             <div className="lg:col-span-2 space-y-6">
-
                                 {/* 1. THÔNG TIN CÔNG TY */}
                                 <section className="rounded-xl bg-white p-6 shadow-sm border border-gray-100">
                                     <h2 className="mb-5 text-lg font-bold text-gray-800">
@@ -223,9 +248,6 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                     </h2>
 
                                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
-
-                                        {/* Component InfoItem dùng để hiển thị
-                                            icon, tên thông tin và giá trị tương ứng. */}
                                         <InfoItem
                                             icon="🏢"
                                             label={t.companyType}
@@ -250,8 +272,6 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                             value={company.industry}
                                         />
 
-                                        {/* Website được kiểm tra có phải đường dẫn HTTP
-                                            hay HTTPS hay không để quyết định có tạo liên kết. */}
                                         <InfoItem
                                             icon="🌐"
                                             label={t.website}
@@ -270,16 +290,12 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                         {t.about}
                                     </h2>
 
-                                    {/* Hiển thị nội dung giới thiệu lấy từ API. */}
-                                    <p className="text-sm leading-relaxed text-gray-600">
-                                        {company.description}
+                                    <p className="text-sm leading-relaxed text-gray-600 whitespace-pre-line">
+                                        {company.description || t.noDescription}
                                     </p>
                                 </section>
 
                                 {/* 3. QUYỀN LỢI CÔNG VIỆC */}
-
-                                {/* Kiểm tra benefits có phải mảng và có phần tử hay không.
-                                    Nếu có thì mới hiển thị phần quyền lợi. */}
                                 {Array.isArray(company.benefits) &&
                                     company.benefits.length > 0 && (
                                         <section className="rounded-xl bg-white p-6 shadow-sm border border-gray-100">
@@ -288,9 +304,6 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                             </h2>
 
                                             <div className="flex flex-wrap gap-2.5">
-
-                                                {/* map() duyệt qua từng quyền lợi
-                                                    để hiển thị thành một thẻ riêng. */}
                                                 {company.benefits.map(
                                                     (benefit, index) => (
                                                         <span
@@ -306,9 +319,8 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                     )}
                             </div>
 
-                            {/* CỘT PHẢI (chiếm 1/3 chiều rộng trên màn hình lớn). */}
+                            {/* CỘT PHẢI (1/3) */}
                             <div className="space-y-6">
-
                                 {/* 1. THÔNG TIN LIÊN HỆ */}
                                 <section className="rounded-xl bg-white p-6 shadow-sm border border-gray-100">
                                     <h2 className="mb-5 text-lg font-bold text-gray-800">
@@ -316,32 +328,25 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                     </h2>
 
                                     <div className="space-y-4">
-
-                                        {/* Hiển thị người liên hệ của công ty. */}
                                         <InfoItem
                                             icon="🎧"
                                             label={t.contactPerson}
-                                            value={company.contactName}
+                                            value={contactDisplay}
                                         />
 
-                                        {/* Hiển thị địa chỉ công ty. */}
                                         <InfoItem
                                             icon="📍"
                                             label={t.address}
-                                            value={company.address}
+                                            value={company.address || company.location}
                                         />
                                     </div>
 
-                                    {/* CHIA SẺ THÔNG TIN CÔNG TY QUA MẠNG XÃ HỘI */}
                                     <div className="mt-6 border-t border-gray-100 pt-4">
                                         <p className="mb-3 text-sm font-semibold text-gray-700">
                                             {t.share}
                                         </p>
 
                                         <div className="flex items-center gap-3">
-
-                                            {/* Chia sẻ đường dẫn trang công ty lên Facebook.
-                                                target="_blank" mở liên kết trong tab mới. */}
                                             <a
                                                 href={`https://www.facebook.com/sharer/sharer.php?u=${window.location.href}`}
                                                 target="_blank"
@@ -351,7 +356,6 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                                 f
                                             </a>
 
-                                            {/* Chia sẻ đường dẫn lên X (Twitter). */}
                                             <a
                                                 href={`https://twitter.com/intent/tweet?url=${window.location.href}`}
                                                 target="_blank"
@@ -361,7 +365,6 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                                 X
                                             </a>
 
-                                            {/* Chia sẻ đường dẫn lên LinkedIn. */}
                                             <a
                                                 href={`https://www.linkedin.com/sharing/share-offsite/?url=${window.location.href}`}
                                                 target="_blank"
@@ -381,60 +384,79 @@ export function CompanyDetailPage({ onLogin, onRegister }) {
                                     </h2>
 
                                     <div className="overflow-hidden rounded-lg border border-gray-200">
-
-                                        {/* iframe nhúng bản đồ Google Maps.
-                                            encodeURIComponent() mã hóa địa chỉ để đưa vào URL.
-                                            Ưu tiên địa chỉ công ty, nếu không có thì dùng khu vực.
-                                            loading="lazy" giúp trì hoãn tải bản đồ khi chưa cần thiết. */}
                                         <iframe
                                             title="Company Map"
                                             width="100%"
                                             height="220"
                                             loading="lazy"
                                             src={`https://maps.google.com/maps?q=${encodeURIComponent(
-                                                company.address || company.location
+                                                company.address || company.location || "Việt Nam"
                                             )}&t=&z=15&ie=UTF8&iwloc=&output=embed`}
                                         />
                                     </div>
                                 </section>
                             </div>
                         </div>
+
+                        {/* =====================================
+                            DANH SÁCH VIỆC LÀM ĐANG TUYỂN CỦA CÔNG TY
+                        ===================================== */}
+                        <section
+                            ref={jobsSectionRef}
+                            className="rounded-xl bg-white p-6 md:p-8 shadow-sm border border-gray-100 scroll-mt-24"
+                        >
+                            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+                                <h2 className="text-lg md:text-xl font-bold text-gray-800 border-l-4 border-[#ea7c24] pl-3">
+                                    {t.openJobsTitle} {company.name} ({companyJobs.length})
+                                </h2>
+
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        navigate(
+                                            `${ROUTES.JOBS}?keyword=${encodeURIComponent(company.name)}`
+                                        )
+                                    }
+                                    className="text-xs sm:text-sm font-semibold text-[#ea7c24] hover:underline cursor-pointer"
+                                >
+                                    {t.viewAllJobsPage}
+                                </button>
+                            </div>
+
+                            {companyJobs.length === 0 ? (
+                                <p className="py-8 text-center text-sm text-gray-500">
+                                    {t.noOpenJobs}
+                                </p>
+                            ) : (
+                                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                                    {companyJobs.map((job) => (
+                                        <JobCard
+                                            key={job.id ?? job._id}
+                                            job={job}
+                                        />
+                                    ))}
+                                </div>
+                            )}
+                        </section>
                     </div>
                 )}
             </main>
 
-            {/* Footer chung của website. */}
             <Footer />
         </div>
     );
 }
 
-// =====================================================
-// COMPONENT CON: InfoItem
-// =====================================================
-
-// Component dùng lại để hiển thị một thông tin gồm:
-// - icon: Biểu tượng.
-// - label: Tên thông tin.
-// - value: Giá trị thông tin.
-// - isLink: Xác định giá trị có phải đường dẫn liên kết hay không.
-// Giúp tránh phải viết lại cùng một đoạn giao diện nhiều lần.
 function InfoItem({ icon, label, value, isLink = false }) {
     return (
         <div className="flex items-start gap-3">
-
-            {/* Hiển thị biểu tượng trong hình tròn. */}
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 text-sm">
                 {icon}
             </div>
 
-            <div>
-
-                {/* Tên thông tin. */}
+            <div className="min-w-0">
                 <p className="text-xs text-gray-400">{label}</p>
 
-                {/* Nếu isLink = true thì hiển thị thẻ a để mở liên kết.
-                    Nếu isLink = false thì hiển thị văn bản thông thường. */}
                 {isLink ? (
                     <a
                         href={value}
@@ -445,9 +467,7 @@ function InfoItem({ icon, label, value, isLink = false }) {
                         {value}
                     </a>
                 ) : (
-
-                    // Nếu value không có dữ liệu thì hiển thị "Chưa cập nhật".
-                    <p className="text-sm font-medium text-gray-800">
+                    <p className="text-sm font-medium text-gray-800 break-words">
                         {value || "Chưa cập nhật"}
                     </p>
                 )}

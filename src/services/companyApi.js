@@ -5,14 +5,71 @@ const BASE_URL = `https://mindx-mockup-server.vercel.app/api/resources/companies
 
 const COMPANIES_CACHE_KEY = "jobvn_companies_api_cache";
 const RECRUITER_USERS_KEY = "jobvn_recruiter_users";
+const CUSTOM_COMPANIES_KEY = "jobvn_custom_companies";
 const CACHE_TTL = 5 * 60 * 1000; // Cache có hiệu lực 5 phút
 
 let memoryCompaniesCache = null;
 let lastFetchTime = 0;
-let inFlightCompaniesPromise = null; // Chống gọi trùng request cùng lúc
+let inFlightCompaniesPromise = null;
 
 function normalizeName(name) {
     return (name || "").trim().toLowerCase();
+}
+
+function getShortName(name) {
+    const words = (name || "").trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return "DN";
+    if (words.length === 1) return words[0].slice(0, 3).toUpperCase();
+    return words
+        .slice(0, 3)
+        .map((w) => w[0])
+        .join("")
+        .toUpperCase();
+}
+
+// Đọc thông tin chi tiết doanh nghiệp đã cập nhật từ RecruiterPostJobPage
+function readCustomCompanyProfiles() {
+    const mapByName = new Map();
+
+    try {
+        const rawCustom = localStorage.getItem(CUSTOM_COMPANIES_KEY);
+        const list = rawCustom ? JSON.parse(rawCustom) : [];
+        if (Array.isArray(list)) {
+            list.forEach((item) => {
+                const key = normalizeName(item.name || item.companyName);
+                if (key) mapByName.set(key, item);
+            });
+        }
+
+        // Quét thêm các key jobvn_company_profile_<email>
+        for (let i = 0; i < localStorage.length; i++) {
+            const storageKey = localStorage.key(i);
+            if (storageKey && storageKey.startsWith("jobvn_company_profile_")) {
+                const rawProfile = localStorage.getItem(storageKey);
+                if (!rawProfile) continue;
+                const profile = JSON.parse(rawProfile);
+                const key = normalizeName(profile.companyName);
+                if (key) {
+                    const prev = mapByName.get(key) || {};
+                    mapByName.set(key, {
+                        ...prev,
+                        name: profile.companyName || prev.name,
+                        tagline: profile.companyTagline || prev.tagline,
+                        industry: profile.companyIndustry || prev.industry,
+                        size: profile.companySize || prev.size,
+                        website: profile.companyWebsite || prev.website,
+                        address: profile.companyAddress || prev.address,
+                        location: profile.companyAddress || prev.location,
+                        description: profile.companyDescription || prev.description
+                    });
+                }
+            }
+        }
+    } catch {
+        // Bỏ qua lỗi đọc storage
+    }
+
+    return mapByName;
 }
 
 // 1. Fetch có giới hạn thời gian chờ (8s) & tự thử lại 1 lần khi server cold-start
@@ -72,7 +129,7 @@ function writeCompaniesCache(data) {
     }
 }
 
-// 4. Gọi API thật và chống gọi trùng lặp (Request Deduplication)
+// 4. Gọi API thật và chống gọi trùng lặp
 async function fetchFreshCompaniesFromServer() {
     if (inFlightCompaniesPromise) return inFlightCompaniesPromise;
 
@@ -96,7 +153,7 @@ async function fetchFreshCompaniesFromServer() {
     return inFlightCompaniesPromise;
 }
 
-// 5. Đồng bộ số lượng việc làm thực tế & xếp hạng Top Công ty nổi bật theo jobCount giảm dần
+// 5. Đồng bộ số lượng việc làm thực tế, thông tin chi tiết & xếp hạng Top Công ty
 async function enrichAndSortCompanies(baseCompanies = []) {
     let allJobs = [];
     try {
@@ -106,6 +163,7 @@ async function enrichAndSortCompanies(baseCompanies = []) {
         allJobs = [];
     }
 
+    const customProfilesByName = readCustomCompanyProfiles();
     const jobCountById = new Map();
     const jobCountByName = new Map();
     const jobMetaByName = new Map();
@@ -121,37 +179,54 @@ async function enrichAndSortCompanies(baseCompanies = []) {
         const nameKey = normalizeName(rawName);
         if (nameKey) {
             jobCountByName.set(nameKey, (jobCountByName.get(nameKey) || 0) + 1);
-            if (!jobMetaByName.has(nameKey)) {
-                jobMetaByName.set(nameKey, {
-                    name: rawName,
-                    logo: job.companyLogo || job.logo || job.image || "",
-                    location: job.location || "Việt Nam",
-                    industry: job.industry || "Đa ngành nghề"
-                });
-            }
+            const prevMeta = jobMetaByName.get(nameKey) || {};
+            jobMetaByName.set(nameKey, {
+                name: rawName,
+                logo: job.companyLogo || job.logo || job.image || prevMeta.logo || "",
+                location: job.location || prevMeta.location || "Việt Nam",
+                industry: job.industry || prevMeta.industry || "Đa ngành nghề",
+                address: job.companyAddress || prevMeta.address || "",
+                website: job.companyWebsite || prevMeta.website || "",
+                size: job.companySize || prevMeta.size || "",
+                description: job.companyDescription || prevMeta.description || ""
+            });
         }
     });
 
     const mergedByName = new Map();
 
-    // Bước A: Cập nhật jobCount cho danh sách công ty gốc từ API
+    // Bước A: Cập nhật jobCount & thông tin chi tiết cho danh sách công ty gốc từ API
     baseCompanies.forEach((comp) => {
         const compId = comp.id ?? comp._id;
         const rawName = (comp.name || comp.companyName || "").trim();
         const nameKey = normalizeName(rawName);
+        const custom = nameKey ? customProfilesByName.get(nameKey) : null;
+        const jobMeta = nameKey ? jobMetaByName.get(nameKey) : null;
 
         const countFromId =
             compId !== undefined && compId !== null
                 ? jobCountById.get(String(compId).trim()) || 0
                 : 0;
         const countFromName = nameKey ? jobCountByName.get(nameKey) || 0 : 0;
-
-        // Lấy số lượng thực tế từ danh sách việc làm hiện tại (tự động tăng/giảm khi đăng/xóa tin)
         const actualJobCount = Math.max(countFromId, countFromName);
+
+        const resolvedLogo =
+            custom?.logo || comp.logo || comp.image || jobMeta?.logo || "";
 
         const enriched = {
             ...comp,
-            name: rawName || comp.name,
+            name: custom?.name || rawName || comp.name,
+            shortName: comp.shortName || getShortName(rawName || comp.name),
+            logo: resolvedLogo,
+            image: resolvedLogo,
+            companyType: comp.companyType || custom?.companyType || "Công ty TNHH / Cổ phần",
+            size: custom?.size || comp.size || jobMeta?.size || "",
+            location: custom?.location || comp.location || jobMeta?.location || "Việt Nam",
+            industry: custom?.industry || comp.industry || jobMeta?.industry || "",
+            website: custom?.website || comp.website || jobMeta?.website || "",
+            address: custom?.address || comp.address || jobMeta?.address || "",
+            description: custom?.description || comp.description || jobMeta?.description || "",
+            isVerified: comp.isVerified ?? comp.verified ?? true,
             jobCount: actualJobCount
         };
 
@@ -172,18 +247,63 @@ async function enrichAndSortCompanies(baseCompanies = []) {
                 const nameKey = normalizeName(rawName);
                 if (!nameKey) return;
 
-                const existing = mergedByName.get(nameKey);
+                const existing = mergedByName.get(nameKey) || {};
+                const custom = customProfilesByName.get(nameKey) || {};
+                const jobMeta = jobMetaByName.get(nameKey) || {};
                 const actualJobCount = jobCountByName.get(nameKey) || 0;
+                const resolvedLogo =
+                    rec.companyLogo ||
+                    rec.logo ||
+                    custom.logo ||
+                    existing.logo ||
+                    jobMeta.logo ||
+                    "";
 
                 mergedByName.set(nameKey, {
-                    id: existing?.id || `rec_comp_${rec.id || idx}`,
-                    name: rawName,
-                    logo: rec.companyLogo || rec.logo || existing?.logo || "",
-                    image: rec.companyLogo || rec.logo || existing?.image || "",
-                    location: rec.location || existing?.location || "Việt Nam",
-                    industry: rec.industry || existing?.industry || "Doanh nghiệp tuyển dụng",
-                    verified: true,
                     ...existing,
+                    id: existing.id || `rec_comp_${rec.id || idx}`,
+                    name: custom.name || rawName,
+                    shortName: existing.shortName || getShortName(rawName),
+                    logo: resolvedLogo,
+                    image: resolvedLogo,
+                    companyType: existing.companyType || "Doanh nghiệp tư nhân / TNHH",
+                    size: custom.size || rec.companySize || existing.size || jobMeta.size || "",
+                    location:
+                        custom.location ||
+                        rec.location ||
+                        existing.location ||
+                        jobMeta.location ||
+                        "Việt Nam",
+                    industry:
+                        custom.industry ||
+                        rec.companyIndustry ||
+                        rec.industry ||
+                        existing.industry ||
+                        jobMeta.industry ||
+                        "Đa ngành nghề",
+                    website:
+                        custom.website ||
+                        rec.companyWebsite ||
+                        existing.website ||
+                        jobMeta.website ||
+                        "",
+                    address:
+                        custom.address ||
+                        rec.companyAddress ||
+                        existing.address ||
+                        jobMeta.address ||
+                        "",
+                    description:
+                        custom.description ||
+                        rec.companyDescription ||
+                        existing.description ||
+                        jobMeta.description ||
+                        "",
+                    contactName: rec.fullName || existing.contactName || "",
+                    contactEmail: rec.email || existing.contactEmail || "",
+                    contactPhone: rec.phone || existing.contactPhone || "",
+                    isVerified: true,
+                    verified: true,
                     jobCount: actualJobCount
                 });
             });
@@ -192,34 +312,63 @@ async function enrichAndSortCompanies(baseCompanies = []) {
         // Bỏ qua lỗi đọc storage
     }
 
-    // Bước C: Gộp thêm các công ty xuất hiện trong tin tuyển dụng nhưng chưa có trong danh sách trên
-    jobMetaByName.forEach((meta, nameKey) => {
+    // Bước C: Gộp thêm các công ty xuất hiện trong tin tuyển dụng hoặc hồ sơ tùy chỉnh
+    customProfilesByName.forEach((custom, nameKey) => {
         if (!mergedByName.has(nameKey)) {
+            const jobMeta = jobMetaByName.get(nameKey) || {};
+            const resolvedLogo = custom.logo || jobMeta.logo || "";
             mergedByName.set(nameKey, {
-                id: `job_comp_${nameKey}`,
-                name: meta.name,
-                logo: meta.logo,
-                image: meta.logo,
-                location: meta.location,
-                industry: meta.industry,
+                id: custom.id || `job_comp_${encodeURIComponent(nameKey)}`,
+                name: custom.name,
+                shortName: getShortName(custom.name),
+                logo: resolvedLogo,
+                image: resolvedLogo,
+                companyType: "Doanh nghiệp tuyển dụng",
+                size: custom.size || jobMeta.size || "",
+                location: custom.location || jobMeta.location || "Việt Nam",
+                industry: custom.industry || jobMeta.industry || "Đa ngành nghề",
+                website: custom.website || jobMeta.website || "",
+                address: custom.address || jobMeta.address || "",
+                description: custom.description || jobMeta.description || "",
+                isVerified: true,
                 verified: true,
                 jobCount: jobCountByName.get(nameKey) || 0
             });
         }
     });
 
-    // Bước D: Sắp xếp giảm dần theo jobCount -> Công ty nhiều việc làm hơn sẽ tự động lên Top
+    jobMetaByName.forEach((meta, nameKey) => {
+        if (!mergedByName.has(nameKey)) {
+            mergedByName.set(nameKey, {
+                id: `job_comp_${encodeURIComponent(nameKey)}`,
+                name: meta.name,
+                shortName: getShortName(meta.name),
+                logo: meta.logo,
+                image: meta.logo,
+                companyType: "Doanh nghiệp tuyển dụng",
+                size: meta.size || "",
+                location: meta.location,
+                industry: meta.industry,
+                website: meta.website || "",
+                address: meta.address || "",
+                description: meta.description || "",
+                isVerified: true,
+                verified: true,
+                jobCount: jobCountByName.get(nameKey) || 0
+            });
+        }
+    });
+
     return Array.from(mergedByName.values()).sort(
         (a, b) => (Number(b.jobCount) || 0) - (Number(a.jobCount) || 0)
     );
 }
 
-// Lấy toàn bộ danh sách công ty (Ưu tiên Cache tức thì + Cập nhật ngầm + Xếp hạng Top)
+// Lấy toàn bộ danh sách công ty
 export async function getAllCompanies({ forceRefresh = false } = {}) {
     const cached = readCompaniesCache();
     const isCacheFresh = cached && Date.now() - lastFetchTime < CACHE_TTL;
 
-    // 1. Có cache -> trả về ngay lập tức (< 5ms) kèm số lượng việc làm mới nhất
     if (cached && !forceRefresh) {
         if (!isCacheFresh) {
             fetchFreshCompaniesFromServer()
@@ -229,7 +378,6 @@ export async function getAllCompanies({ forceRefresh = false } = {}) {
         return await enrichAndSortCompanies(cached);
     }
 
-    // 2. Chưa có cache -> tải từ server (có timeout 8s + retry)
     try {
         const fresh = await fetchFreshCompaniesFromServer();
         return await enrichAndSortCompanies(fresh);
@@ -240,21 +388,27 @@ export async function getAllCompanies({ forceRefresh = false } = {}) {
     }
 }
 
-// Alias tương thích nếu có component gọi fetchAllCompaniesFromApi
 export const fetchAllCompaniesFromApi = getAllCompanies;
 
-// Lấy danh sách Top Công ty nổi bật
 export async function getTopFeaturedCompanies(limit = 10) {
     const sorted = await getAllCompanies();
     return sorted.slice(0, limit);
 }
 
-// Lấy chi tiết 1 công ty theo id hoặc _id
-export async function getCompanyById(id) {
+// Lấy chi tiết 1 công ty theo id, _id, slug hoặc tên công ty
+export async function getCompanyById(idOrSlug) {
     const companies = await getAllCompanies();
+    const decoded = decodeURIComponent(String(idOrSlug || "")).trim();
+    const normalizedTarget = normalizeName(
+        decoded.replace(/^job_comp_/, "")
+    );
+
     return (
         companies.find(
-            (item) => String(item.id) === String(id) || String(item._id) === String(id)
+            (item) =>
+                String(item.id) === decoded ||
+                String(item._id) === decoded ||
+                (normalizedTarget && normalizeName(item.name) === normalizedTarget)
         ) || null
     );
 }
